@@ -181,3 +181,17 @@ Before completion:
 - When context files change, run the ABCd context validator and review warnings rather than relying on exit status alone.
 - Sync `README.md`, `CHANGELOG.md`, `BACKLOG.md`, and relevant `/docs` only when behavior, shipped impact, open-work truth, or durable contracts actually changed.
 - Do not call a release ready until its canonical backlog gates and required platform/live evidence are complete.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues on `rescobar1230/omp-telegram` (via `gh`). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` plus `docs/adr/`, created lazily. See `docs/agents/domain.md`.
