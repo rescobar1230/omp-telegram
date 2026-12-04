@@ -4,13 +4,13 @@
 - **Mode:** brownfield (PROTOCOL §18). As-built code on `main` is Slice 0.
 - **Base commit:** `f1720b88cadd1e5e6230523973aade7954212bfa` (`main`).
 - **Upstream:** `llblab/pi-telegram`, fork point `d42882d243eae7270879f40ae44a60a20d7a0d14`, licence MIT.
-- **Survey:** `/home/rigo/.omp/agent/coordination/blueprint-omp-port-s1/survey/` (`event-boundary.md`, `settings-skills.md`, `sessions-autoconnect.md`).
+- **Survey:** `docs/blueprint/s1/survey/` (`event-boundary.md`, `settings-skills.md`, `sessions-autoconnect.md`), committed with Slice 1.
 
 ## Slices
 
 | Slice | Title | Stories | Modules (changed / added) | Why this position |
 | --- | --- | --- | --- | --- |
-| 1 | omp host adapter: turn settlement and process lifecycle | 1–8, 26, 27, 38, 39 | added `lib/omp-host.ts`; changed `lib/extension.ts` (adapter install point), `lib/paths.ts` (exported host predicate), `tests/index.test.ts` | Every later Slice depends on the adapter and its host detection. Without `agent_settled`, no Telegram turn finishes under omp, so nothing else is observable. |
+| 1 | omp host adapter: turn settlement and process lifecycle | 1–8, 26, 27, 38, 39 | added `lib/omp-host.ts`; changed `lib/extension.ts` (adapter install point), `tests/index.test.ts`, `tests/integration.test.ts` | Every later Slice depends on the adapter and its host detection. Without `agent_settled`, no Telegram turn finishes under omp, so nothing else is observable. |
 | 2 | Adapter: model status and compaction outcomes | 9–12, 17–22, 40 | changed `lib/omp-host.ts` | Adds the remaining synthesized events on the Slice 1 adapter. Needs turn settlement (Slice 1) for model-menu stop/continue and compaction-after-turn flows. |
 | 3 | Session switch translation and omp settings | 13–16, 23–25, 28, 29, 37 | changed `lib/omp-host.ts`, `lib/pi.ts` (settings normalizer omp branch), `scripts/build-dist.mjs` (generated entry), `lib/menu-model.ts` (read-only consumer, no change expected) | `/new`, `/resume`, `/fork` rely on the Slice 1 lifecycle defaults. Telegram `/new` (29) needs both settlement and switch translation. Settings ride along: same host boundary, no dependency on Slices 4–6. |
 | 4 | Live install, native lock, skills, Threaded Mode acceptance | 30–36, 41–43 | changed `docs/` (omp install notes); no `lib/` change expected | Credential-bearing (real bot token, phone) and highest uncertainty, so it gets its own later Slice. Needs the full adapter (Slices 1–3) before live checks mean anything. |
