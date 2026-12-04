@@ -37,4 +37,8 @@ Spec #1 stories 1, 2, 3, 4, 5, 6, 7, 8, 26, 27, 38, 39.
 
 ## Amendment log
 
-- **A1 (Slice plan, Slice 1 modules), pending Approval:** `lib/paths.ts` removed from Slice 1's changed modules; `tests/integration.test.ts` added. Reason: host detection is structural (`interfaces/lib/omp-host.ts` `isOmpExtensionApi`), so no exported path predicate is needed. This changes Spec #1's implementation decision "Detection reuses the existing agent-dir resolution". It takes effect only when the Blueprint s1 issue carries `blueprint:approved`; on an override restoring agent-dir detection, `lib/paths.ts` returns to Slice 1.
+- **A1 (Slice plan, Slice 1 modules), approved 2026-12-04:** `lib/paths.ts` removed from Slice 1's changed modules; `tests/integration.test.ts` added. Reason: host detection is structural (`interfaces/lib/omp-host.ts` `isOmpExtensionApi`), so no exported path predicate is needed. This changes Spec #1's implementation decision "Detection reuses the existing agent-dir resolution". It takes effect only when the Blueprint s1 issue carries `blueprint:approved`; on an override restoring agent-dir detection, `lib/paths.ts` returns to Slice 1.
+
+## Approval
+
+Approved 2026-12-04 (`blueprint:approved` on #3). Approval confirms every seam in `tests/` (`omp-host`, `acceptance`) as user-confirmed, including the Spec implementation-decision changes for host detection and run folding.
