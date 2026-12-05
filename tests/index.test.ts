@@ -137,3 +137,93 @@ test("Extension before-agent-start hook skips Telegram guidance when unconfigure
   assert.equal(telegramResult, undefined);
   assert.equal(localResult, undefined);
 });
+
+function createIndexListApiHarness(omp: boolean) {
+  const tools = new Map<string, RegisteredIndexTool>();
+  const commands = new Map<string, RegisteredIndexCommand>();
+  const registered: Array<[string, RegisteredIndexHandler]> = [];
+  let activeTools: string[] = [];
+  const api = {
+    on: (event: string, handler: RegisteredIndexHandler) => {
+      registered.push([event, handler]);
+    },
+    registerTool: (definition: RegisteredIndexTool) => {
+      if (!definition.name) return;
+      tools.set(definition.name, definition);
+      activeTools.push(definition.name);
+    },
+    getActiveTools: () => [...activeTools],
+    setActiveTools: (names: string[]) => {
+      activeTools = [...names];
+    },
+    registerCommand: (name: string, definition: RegisteredIndexCommand) => {
+      commands.set(name, definition);
+    },
+    ...(omp ? { arktype: {}, zod: {} } : {}),
+  } as unknown as ExtensionAPI;
+  return { tools, commands, registered, api };
+}
+
+test("OH-27 composition root under an omp-shaped fake", () => {
+  const harness = createIndexListApiHarness(true);
+  telegramExtension(harness.api);
+  assert.deepEqual(
+    harness.registered
+      .map(([name]) => name)
+      .filter((name) => name !== "resources_discover")
+      .sort(),
+    [
+      "agent_end",
+      "agent_start",
+      "before_agent_start",
+      "input",
+      "message_end",
+      "message_start",
+      "message_update",
+      "model_select",
+      "session_before_compact",
+      "session_compact",
+      "session_compact_failed",
+      "session_shutdown",
+      "session_start",
+      "tool_execution_end",
+      "tool_execution_start",
+      "tool_execution_update",
+      "turn_end",
+      "ui_prompt_end",
+      "ui_prompt_start",
+    ],
+  );
+});
+
+test("OH-28 composition root under a Pi-shaped fake keeps the base list", () => {
+  const harness = createIndexListApiHarness(false);
+  telegramExtension(harness.api);
+  assert.deepEqual(
+    harness.registered
+      .map(([name]) => name)
+      .filter((name) => name !== "resources_discover"),
+    [
+      "input",
+      "session_start",
+      "session_shutdown",
+      "session_before_compact",
+      "session_compact",
+      "session_compact_failed",
+      "before_agent_start",
+      "model_select",
+      "agent_start",
+      "turn_end",
+      "tool_execution_start",
+      "tool_execution_update",
+      "tool_execution_end",
+      "message_start",
+      "message_update",
+      "message_end",
+      "ui_prompt_start",
+      "ui_prompt_end",
+      "agent_end",
+      "agent_settled",
+    ],
+  );
+});
