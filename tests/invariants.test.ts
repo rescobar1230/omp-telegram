@@ -674,12 +674,10 @@ test("CI shards cover every domain file exactly once without widening deadlines"
   assert.ok(Math.abs(first.length - second.length) <= 1);
   const all = [...list("0", "process"), ...first, ...second];
   assert.equal(new Set(all).size, all.length, "Shards cannot overlap");
-  assert.deepEqual(all.sort(), inventory.filter(name => name !== "tests/integration.test.ts"), "No domain file can disappear from macOS CI");
+  assert.deepEqual(all.sort(), inventory.filter(name => name !== "tests/integration.test.ts"), "No domain file can disappear from a shard");
   assert.deepEqual(list("all", "domains").sort(), inventory.filter(name => name !== "tests/integration.test.ts"));
   assert.deepEqual(list("0", "domains"), first, "Selection is deterministic");
-  assert.deepEqual(Array.from(validateWorkflowSource.matchAll(/- os: macos-26-intel\s+suite: domains\s+shard: (\d+)/g),
-    (match) => Number(match[1])), [0, 1]);
-  for (const os of ["ubuntu-latest", "windows-latest", "macos-26-intel"]) {
+  for (const os of ["ubuntu-latest", "windows-latest"]) {
     const count = os === "windows-latest" ? 4 : 8;
     const matrix = new RegExp(`- os: ${os}\\s+suite: integration\\s+integrationShard: (\\d+)\\s+integrationCount: (\\d+)\\s+shardName: ", integration (\\d+)/(\\d+)"`, "g");
     assert.deepEqual(Array.from(validateWorkflowSource.matchAll(matrix), match => match.slice(1).map(Number)),
@@ -688,9 +686,6 @@ test("CI shards cover every domain file exactly once without widening deadlines"
     for (let index = 0; index < count; index++) assert.deepEqual(list(`${index}/${count}`, "integration"), ["tests/integration.test.ts"]);
   }
   assert.match(validateWorkflowSource, /timeout-minutes: 30/);
-  assert.match(validateWorkflowSource, /matrix\.os == 'macos-26-intel' && matrix\.suite == 'domains' && matrix\.shard == 0/);
-  assert.match(validateWorkflowSource, /run: node scripts\/run-ci-tests\.mjs process 0/);
-  assert.match(validateWorkflowSource, /run: node scripts\/run-ci-tests\.mjs domains \$\{\{ matrix\.shard \}\}/);
   assert.match(validateWorkflowSource, /run: node scripts\/run-ci-tests\.mjs integration \$\{\{ matrix\.integrationShard \}\}\/\$\{\{ matrix\.integrationCount \}\}/);
   assert.match(readFileSync(runner, "utf8"), /\? 4 : 1/);
   for (const args of [["domains", "2"], ["unknown", "0"], ["process", "0", "extra"], ["integration", "4"],

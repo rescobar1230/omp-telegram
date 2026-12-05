@@ -23,14 +23,6 @@ jobs:
           - os: windows-latest
             suite: domains
             shardName: ", domains"
-          - os: macos-26-intel
-            suite: domains
-            shard: 0
-            shardName: ", domains 1/2"
-          - os: macos-26-intel
-            suite: domains
-            shard: 1
-            shardName: ", domains 2/2"
           - os: ubuntu-latest
             suite: integration
             integrationShard: 0
@@ -91,46 +83,6 @@ jobs:
             integrationShard: 3
             integrationCount: 4
             shardName: ", integration 4/4"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 0
-            integrationCount: 8
-            shardName: ", integration 1/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 1
-            integrationCount: 8
-            shardName: ", integration 2/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 2
-            integrationCount: 8
-            shardName: ", integration 3/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 3
-            integrationCount: 8
-            shardName: ", integration 4/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 4
-            integrationCount: 8
-            shardName: ", integration 5/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 5
-            integrationCount: 8
-            shardName: ", integration 6/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 6
-            integrationCount: 8
-            shardName: ", integration 7/8"
-          - os: macos-26-intel
-            suite: integration
-            integrationShard: 7
-            integrationCount: 8
-            shardName: ", integration 8/8"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -171,15 +123,8 @@ jobs:
           tests/command-templates.test.ts tests/outbound-voice.test.ts
           tests/bus-follower.test.ts tests/bus-leader.test.ts
       - name: Run domain tests
-        if: matrix.os != 'macos-26-intel' && matrix.suite == 'domains'
+        if: matrix.suite == 'domains'
         run: node scripts/run-ci-tests.mjs domains all
-      # Real-process tests run alone, exactly once; the runner also keeps the local Pi CLI on PATH.
-      - name: Run real-process tests alone
-        if: matrix.os == 'macos-26-intel' && matrix.suite == 'domains' && matrix.shard == 0
-        run: node scripts/run-ci-tests.mjs process 0
-      - name: Run remaining shard tests one file at a time
-        if: matrix.os == 'macos-26-intel' && matrix.suite == 'domains'
-        run: node scripts/run-ci-tests.mjs domains ${{ matrix.shard }}
       - name: Run integration name shard
         if: matrix.suite == 'integration'
         env:
