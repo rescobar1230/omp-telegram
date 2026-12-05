@@ -8,28 +8,21 @@ import type { ExtensionAPI } from "./pi.ts";
 
 type EventHandler = (event: unknown, ctx: unknown) => unknown;
 
-interface HandlerFailure {
-  failed: boolean;
-  error: unknown;
-}
-
-/** Runs every handler, then rethrows the first error so one failure cannot stop the rest. */
+/** Runs every handler, records the first error, and returns it after the rest ran; the caller rethrows it. */
 async function runHandlers(
   handlers: readonly EventHandler[],
   event: unknown,
   ctx: unknown,
-  failure: HandlerFailure,
-): Promise<void> {
+): Promise<{ error: unknown } | undefined> {
+  let failure: { error: unknown } | undefined;
   for (const handler of handlers) {
     try {
       await handler(event, ctx);
     } catch (error) {
-      if (!failure.failed) {
-        failure.failed = true;
-        failure.error = error;
-      }
+      failure ??= { error };
     }
   }
+  return failure;
 }
 
 /** omp 19.4.0 `agent_end` fields the adapter reads (`extensibility/shared-events.ts` AgentEndEvent). */
@@ -105,23 +98,29 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
   ): Promise<void> => {
     if (runOpen) return;
     runOpen = true;
-    const failure: HandlerFailure = { failed: false, error: undefined };
-    await runHandlers(runHandlersByEvent.agent_start, event, ctx, failure);
-    if (failure.failed) throw failure.error;
+    const failure = await runHandlers(
+      runHandlersByEvent.agent_start,
+      event,
+      ctx,
+    );
+    if (failure) throw failure.error;
   };
 
   const hostAgentEnd = async (event: unknown, ctx: unknown): Promise<void> => {
     if (!isTerminalOmpAgentEnd(event as OmpAgentEndEvent)) return;
     runOpen = false;
-    const failure: HandlerFailure = { failed: false, error: undefined };
-    await runHandlers(runHandlersByEvent.agent_end, event, ctx, failure);
-    await runHandlers(
+    const endFailure = await runHandlers(
+      runHandlersByEvent.agent_end,
+      event,
+      ctx,
+    );
+    const settledFailure = await runHandlers(
       runHandlersByEvent.agent_settled,
       { type: "agent_settled" },
       ctx,
-      failure,
     );
-    if (failure.failed) throw failure.error;
+    const failure = endFailure ?? settledFailure;
+    if (failure) throw failure.error;
   };
 
   // Pi's `on` overloads pin each event name, so the dynamic pass-through needs the loose signature.
@@ -131,10 +130,10 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
 
   const wrapSessionHandler = (
     type: "session_start" | "session_shutdown",
-    defaultReason: "startup" | "quit",
     handler: EventHandler,
-  ): ((event: unknown, ctx: unknown) => Promise<void>) =>
-    async (event, ctx): Promise<void> => {
+  ): ((event: unknown, ctx: unknown) => Promise<void>) => {
+    const defaultReason = type === "session_start" ? "startup" : "quit";
+    return async (event, ctx): Promise<void> => {
       runOpen = false;
       const source = event as { reason?: unknown } | null;
       const translated =
@@ -147,6 +146,7 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
             };
       await handler(translated, ctx);
     };
+  };
 
   // omp's `on` returns void; the Pi SDK types it as returning a disposer.
   const on = ((
@@ -169,14 +169,14 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     if (event === "session_start") {
       api.on(
         "session_start",
-        wrapSessionHandler("session_start", "startup", handler),
+        wrapSessionHandler("session_start", handler),
       );
       return;
     }
     if (event === "session_shutdown") {
       api.on(
         "session_shutdown",
-        wrapSessionHandler("session_shutdown", "quit", handler),
+        wrapSessionHandler("session_shutdown", handler),
       );
       return;
     }
