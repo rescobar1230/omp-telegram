@@ -453,7 +453,7 @@ test("OH-26 import boundary: types only, from ./pi.ts only", () => {
   for (const match of source.matchAll(/import\s*\(\s*["']([^"']+)["']/g))
     specifiers.add(match[1] ?? "");
   const statements =
-    source.match(/^\s*(?:import|export)\b[^;]*\bfrom\s+["'][^"']+["']/gm) ?? [];
+    source.match(/^[ \t]*(?:import|export)\b[^;]*\bfrom\s+["'][^"']+["']/gm) ?? [];
   assert.deepEqual([...specifiers], ["./pi.ts"]);
   assert.equal(statements.length, 1);
   assert.equal(statements[0]!.startsWith("import type "), true);
