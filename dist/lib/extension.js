@@ -26,6 +26,7 @@ import * as MenuQueue from "./menu-queue.js";
 import * as MenuSettings from "./menu-settings.js";
 import * as Menu from "./menu.js";
 import * as Model from "./model.js";
+import * as OmpHost from "./omp-host.js";
 import * as Outbound from "./outbound.js";
 import * as Ownership from "./ownership.js";
 import * as Paths from "./paths.js";
@@ -82,6 +83,7 @@ const telegramBusProtocolIdentity = Bus.createTelegramCurrentBusProtocolIdentity
 ]);
 // --- Extension Runtime ---
 export default function (pi, createSettingsManager = Pi.createSettingsManager) {
+    pi = OmpHost.adaptOmpExtensionApi(pi);
     Skills.registerTelegramSkillDiscovery(pi);
     const piRuntime = Pi.createExtensionApiRuntimePorts(pi);
     const { getActiveTools, getCommands, getThinkingLevel, sendUserMessage, setActiveTools, setModel, setThinkingLevel, } = piRuntime;

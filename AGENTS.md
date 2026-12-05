@@ -125,7 +125,7 @@ The detailed map is canonical in [`docs/architecture.md`](./docs/architecture.md
 - `preview`, `replies`, `rendering`, `keyboard`, `delivery`, `activity`, `outbound*`, `voice`, `status`: Response and delivery surfaces.
 - `commands`, `menu*`, `model`, `prompts`: Controls and application-menu UI; core queue mechanics remain in `queue`.
 - `sections`, `delivery`, `activity`, `voice`: Extension registries/runtime membranes for their named capabilities. `Companion` describes consumers, not a source-domain owner.
-- `pi`, `bindings`: Pi SDK boundary and Pi-facing registration/composition.
+- `pi`, `bindings`, `omp-host`: Pi SDK boundary, Pi-facing registration/composition, and the omp host representation adapter.
 
 ## 6. Public And Integration Boundaries
 

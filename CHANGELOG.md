@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- `omp host`: The bridge now folds each omp agent run into one Pi run, so a Telegram reply is sent once per run, typing stops when the run settles, queued prompts and `/continue` wait for that settlement, and session start/shutdown events keep their reasons. Pi behavior is unchanged.
+
 ## 0.62.1: Follow-up Reply Delivery Hotfix
 
 - `Reply delivery`: When Pi starts a follow-up in the same run, the bridge now sends the completed Telegram answer instead of replacing it with the next answer. The first reply keeps its prompt, files and voice settings. The follow-up uses the current companion target without quoting the old prompt, even if the first answer was empty.

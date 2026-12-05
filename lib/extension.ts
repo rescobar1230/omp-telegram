@@ -27,6 +27,7 @@ import * as MenuQueue from "./menu-queue.ts";
 import * as MenuSettings from "./menu-settings.ts";
 import * as Menu from "./menu.ts";
 import * as Model from "./model.ts";
+import * as OmpHost from "./omp-host.ts";
 import * as Outbound from "./outbound.ts";
 import * as Ownership from "./ownership.ts";
 import * as Paths from "./paths.ts";
@@ -92,6 +93,7 @@ export default function (
   pi: Pi.ExtensionAPI,
   createSettingsManager: typeof Pi.createSettingsManager = Pi.createSettingsManager,
 ) {
+  pi = OmpHost.adaptOmpExtensionApi(pi);
   Skills.registerTelegramSkillDiscovery(pi);
   const piRuntime = Pi.createExtensionApiRuntimePorts(pi);
   const {
