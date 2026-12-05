@@ -125,10 +125,9 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
   };
 
   // Pi's `on` overloads pin each event name, so the dynamic pass-through needs the loose signature.
-  const registerHostHandler = api.on as unknown as (
-    event: string,
-    handler: EventHandler,
-  ) => unknown;
+  const looseHostApi = api as unknown as {
+    on(event: string, handler: EventHandler): unknown;
+  };
 
   const wrapSessionHandler = (
     type: "session_start" | "session_shutdown",
@@ -181,7 +180,7 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
       );
       return;
     }
-    registerHostHandler(event, handler);
+    looseHostApi.on(event, handler);
   }) as ExtensionAPI["on"];
 
   const wrapper = Object.create(api) as ExtensionAPI;
