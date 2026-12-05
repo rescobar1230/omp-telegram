@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- `omp host`: The bridge now folds each omp agent run into one Pi run, so a Telegram reply is sent once per run, typing stops when the run settles, queued prompts and `/continue` wait for that settlement, and session start/shutdown events keep their reasons. Pi behavior is unchanged.
+- `omp host`: The bridge now folds each omp agent run into one Pi run, so a Telegram reply is sent once per run, typing stops when the run settles, queued prompts and `/continue` wait for that settlement, and bare omp session start and exit reach the bridge with Pi's `startup` and `quit` reasons, so Thread preserve and restore keep working. Pi behavior is unchanged.
 
 ## 0.62.1: Follow-up Reply Delivery Hotfix
 
