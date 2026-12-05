@@ -1,0 +1,49 @@
+# Blueprint s2: Adapter: model status and compaction outcomes
+
+- **Spec:** rescobar1230/omp-telegram#1 (body and comments)
+- **Slice plan:** [`docs/blueprint/slice-plan.md`](../slice-plan.md), issue #2
+- **Blueprint issue:** #4
+- **Predecessor:** Slice 1, Blueprint #3 (closed), merged by PR #14 at `f6046c2`. Slice 1 Sheets: [`docs/blueprint/s1/`](../s1/index.md).
+- **Mode:** brownfield (PROTOCOL §18), Next Slice, N = 2.
+- **Base commit:** `f6046c2dcd283411333a4c44b7013e6aa3899c81` (`main`). `base:` citations in this Slice resolve against it.
+- **Upstream:** `llblab/pi-telegram`, fork point `d42882d243eae7270879f40ae44a60a20d7a0d14`, licence MIT. MIT is the project licence for PROTOCOL §17.
+- **Reference source:** none (brownfield).
+- **Host reference (read-only, not a Reference source):** `@oh-my-pi/pi-coding-agent@19.4.0` npm tarball, shasum `999bec8661576423851c01903dc15dd8df62195a`, unpacked by `npm pack @oh-my-pi/pi-coding-agent@19.4.0 && tar -xzf oh-my-pi-pi-coding-agent-19.4.0.tgz`. Citations `omp: <path>:<line>` resolve against its `package/src/`.
+- **Pi SDK reference:** `@earendil-works/pi-coding-agent@1.0.0` as installed by `npm ci`. Citations `pi: <line>` resolve against `node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`; `pi-js: <line>` against `node_modules/@earendil-works/pi-coding-agent/dist/core/agent-session.js`.
+- **SOFA:** in use (preflight session opened and closed, 201/204, 2026-12-05). The project is not commercial.
+- **Survey:** [`survey/model-compaction.md`](survey/model-compaction.md). Slice 1 survey: [`../s1/survey/`](../s1/survey/event-boundary.md).
+
+## Stories in this Slice
+
+Spec #1 stories 9, 10, 11, 12, 17, 18, 19, 20, 21, 22, 40.
+
+## Units
+
+| Unit | Title |
+| --- | --- |
+| 01 | Foundation: changed stubs, re-expressed and failing tests |
+| 02 | omp-host module |
+| 03 | pi compact adapter |
+| 04 | Assembly: docs and generated dist |
+
+## Sheets
+
+- [`structure.md`](structure.md)
+- [`materials.md`](materials.md)
+- [`conventions.md`](conventions.md)
+- [`sequence.md`](sequence.md)
+- [`interfaces/lib/omp-host.ts`](interfaces/lib/omp-host.ts)
+- [`interfaces/lib/pi.ts`](interfaces/lib/pi.ts)
+- [`tests/omp-host.md`](tests/omp-host.md)
+- [`tests/pi.md`](tests/pi.md)
+- [`tests/acceptance.md`](tests/acceptance.md)
+- [`prior-art/omp-host.md`](prior-art/omp-host.md)
+- [`prior-art/pi.md`](prior-art/pi.md)
+
+## Amendment log
+
+- **A4 (Slice plan, Slice 2 modules), proposed 2026-12-05:** `lib/pi.ts` (the `compactExtensionContext` body only) is added to Slice 2's changed modules. Reason: story 22 (manual `/compact` reports success and failure) needs the bridge to settle the promise omp's `ctx.compact` returns (`omp: extensibility/extensions/types.ts:854-855`); a rejection is otherwise unhandled, and a refusal before `onError` leaves compaction marked running ([`survey/model-compaction.md`](survey/model-compaction.md) §B8). `lib/pi.ts` already owns that call (base: `lib/pi.ts:393-398`). It takes effect only when the Blueprint s2 issue carries `blueprint:approved`.
+
+## Approval
+
+Pending.
