@@ -6,6 +6,32 @@
 
 import type { ExtensionAPI } from "./pi.ts";
 
+type EventHandler = (event: unknown, ctx: unknown) => unknown;
+
+interface HandlerFailure {
+  failed: boolean;
+  error: unknown;
+}
+
+/** Runs every handler, then rethrows the first error so one failure cannot stop the rest. */
+async function runHandlers(
+  handlers: readonly EventHandler[],
+  event: unknown,
+  ctx: unknown,
+  failure: HandlerFailure,
+): Promise<void> {
+  for (const handler of handlers) {
+    try {
+      await handler(event, ctx);
+    } catch (error) {
+      if (!failure.failed) {
+        failure.failed = true;
+        failure.error = error;
+      }
+    }
+  }
+}
+
 /** omp 19.4.0 `agent_end` fields the adapter reads (`extensibility/shared-events.ts` AgentEndEvent). */
 export interface OmpAgentEndEvent {
   type: "agent_end";
@@ -21,14 +47,13 @@ export interface OmpAgentEndEvent {
  * present (own or inherited) and neither is `undefined`. Pi's ExtensionAPI has neither.
  */
 export function isOmpExtensionApi(api: object): boolean {
-  void api;
-  throw new Error("not implemented");
+  const candidate = api as { arktype?: unknown; zod?: unknown };
+  return candidate.arktype !== undefined && candidate.zod !== undefined;
 }
 
 /** True when an omp `agent_end` closes its run: neither `willContinue` nor `awaitingAsyncWork` is `true`. */
 export function isTerminalOmpAgentEnd(event: OmpAgentEndEvent): boolean {
-  void event;
-  throw new Error("not implemented");
+  return event.willContinue !== true && event.awaitingAsyncWork !== true;
 }
 
 /**
@@ -64,6 +89,102 @@ export function isTerminalOmpAgentEnd(event: OmpAgentEndEvent): boolean {
  * - Every other event name: `api.on(event, handler)` with the same handler.
  */
 export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
-  void api;
-  throw new Error("not implemented");
+  if (!isOmpExtensionApi(api)) return api;
+
+  const runHandlersByEvent = {
+    agent_start: [] as EventHandler[],
+    agent_end: [] as EventHandler[],
+    agent_settled: [] as EventHandler[],
+  };
+  let runOpen = false;
+  let hostHandlersInstalled = false;
+
+  const hostAgentStart = async (
+    event: unknown,
+    ctx: unknown,
+  ): Promise<void> => {
+    if (runOpen) return;
+    runOpen = true;
+    const failure: HandlerFailure = { failed: false, error: undefined };
+    await runHandlers(runHandlersByEvent.agent_start, event, ctx, failure);
+    if (failure.failed) throw failure.error;
+  };
+
+  const hostAgentEnd = async (event: unknown, ctx: unknown): Promise<void> => {
+    if (!isTerminalOmpAgentEnd(event as OmpAgentEndEvent)) return;
+    runOpen = false;
+    const failure: HandlerFailure = { failed: false, error: undefined };
+    await runHandlers(runHandlersByEvent.agent_end, event, ctx, failure);
+    await runHandlers(
+      runHandlersByEvent.agent_settled,
+      { type: "agent_settled" },
+      ctx,
+      failure,
+    );
+    if (failure.failed) throw failure.error;
+  };
+
+  // Pi's `on` overloads pin each event name, so the dynamic pass-through needs the loose signature.
+  const registerHostHandler = api.on as unknown as (
+    event: string,
+    handler: EventHandler,
+  ) => unknown;
+
+  const wrapSessionHandler = (
+    type: "session_start" | "session_shutdown",
+    defaultReason: "startup" | "quit",
+    handler: EventHandler,
+  ): ((event: unknown, ctx: unknown) => Promise<void>) =>
+    async (event, ctx): Promise<void> => {
+      runOpen = false;
+      const source = event as { reason?: unknown } | null;
+      const translated =
+        typeof source?.reason === "string"
+          ? event
+          : {
+              ...(event as Record<string, unknown>),
+              type,
+              reason: defaultReason,
+            };
+      await handler(translated, ctx);
+    };
+
+  // omp's `on` returns void; the Pi SDK types it as returning a disposer.
+  const on = ((
+    event: string,
+    handler: EventHandler,
+  ): void => {
+    if (
+      event === "agent_start" ||
+      event === "agent_end" ||
+      event === "agent_settled"
+    ) {
+      if (!hostHandlersInstalled) {
+        hostHandlersInstalled = true;
+        api.on("agent_start", hostAgentStart);
+        api.on("agent_end", hostAgentEnd);
+      }
+      runHandlersByEvent[event].push(handler);
+      return;
+    }
+    if (event === "session_start") {
+      api.on(
+        "session_start",
+        wrapSessionHandler("session_start", "startup", handler),
+      );
+      return;
+    }
+    if (event === "session_shutdown") {
+      api.on(
+        "session_shutdown",
+        wrapSessionHandler("session_shutdown", "quit", handler),
+      );
+      return;
+    }
+    registerHostHandler(event, handler);
+  }) as ExtensionAPI["on"];
+
+  const wrapper = Object.create(api) as ExtensionAPI;
+  wrapper.on = on;
+  return wrapper;
 }
