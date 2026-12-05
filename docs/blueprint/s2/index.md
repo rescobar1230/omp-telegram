@@ -21,10 +21,10 @@ Spec #1 stories 9, 10, 11, 12, 17, 18, 19, 20, 21, 22, 40.
 
 | Unit | Title |
 | --- | --- |
-| 01 | Foundation: changed stubs, re-expressed and failing tests |
-| 02 | omp-host module |
-| 03 | pi compact adapter |
-| 04 | Assembly: docs and generated dist |
+| #15 (01) | Foundation: changed stubs, re-expressed and failing tests |
+| #16 (02) | omp-host module |
+| #17 (03) | pi compact adapter |
+| #18 (04) | Assembly: docs and generated dist |
 
 ## Sheets
 
