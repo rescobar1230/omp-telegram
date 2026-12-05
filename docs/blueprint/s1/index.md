@@ -38,6 +38,7 @@ Spec #1 stories 1, 2, 3, 4, 5, 6, 7, 8, 26, 27, 38, 39.
 ## Amendment log
 
 - **A1 (Slice plan, Slice 1 modules), approved 2026-12-04:** `lib/paths.ts` removed from Slice 1's changed modules; `tests/integration.test.ts` added. Reason: host detection is structural (`interfaces/lib/omp-host.ts` `isOmpExtensionApi`), so no exported path predicate is needed. This changes Spec #1's implementation decision "Detection reuses the existing agent-dir resolution". It takes effect only when the Blueprint s1 issue carries `blueprint:approved`; on an override restoring agent-dir detection, `lib/paths.ts` returns to Slice 1.
+- **A2 (`tests/omp-host.md` `OH-26`; `sequence.md` §Seam `omp-host`; `materials.md` red-state check), 2026-12-04:** the `OH-26` statements regex changes from `/^\s*(?:import|export)\b[^;]*\bfrom\s+["'][^"']+["']/gm` to `/^[ \t]*(?:import|export)\b[^;]*\bfrom\s+["'][^"']+["']/gm`. Reason: with the `m` flag, `^\s*` matches across the blank line before the stub's import, so `statements[0]` began with `\n` and could never start with `import type `. `OH-26` reads only the verbatim stub's source text, so it passes at the red-state check; `sequence.md` and `materials.md` list it with the characterization rows `OH-28` and `A-10` as a row that is `ok` at red state. Question rescobar1230/omp-telegram#12, answered option 1.
 
 ## Approval
 

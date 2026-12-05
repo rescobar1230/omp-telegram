@@ -71,7 +71,7 @@ Integration tests without new rows (Unit 01):
 for i in 0 1 2 3 4 5 6 7; do PI_TELEGRAM_INTEGRATION_SHARD="$i/8" node --experimental-strip-types --import ./tests/fixtures/canonical-tmpdir.ts --test --test-concurrency=1 --test-reporter=tap --test-skip-pattern='^A-[0-9]+ ' tests/integration.test.ts || exit 1; done
 ```
 
-Red-state check (Unit 01 only). Every `OH-` and `A-` id appears. Every id is `not ok` except the characterization rows `OH-28` and `A-10`, which pin as-built Pi behaviour and are `ok` (PROTOCOL §18 characterization; they are outside the red-state proof):
+Red-state check (Unit 01 only). Every `OH-` and `A-` id appears. Every id is `not ok` except the characterization rows `OH-28` and `A-10`, which pin as-built Pi behaviour and are `ok` (PROTOCOL §18 characterization; they are outside the red-state proof), and the static row `OH-26`, which reads only the source text of the verbatim stub `lib/omp-host.ts` and is `ok` (Amendment A2; it is outside the red-state proof):
 
 ```sh
 node --experimental-strip-types --import ./tests/fixtures/canonical-tmpdir.ts --test --test-reporter=tap tests/omp-host.test.ts tests/index.test.ts; node --experimental-strip-types --import ./tests/fixtures/canonical-tmpdir.ts --test --test-reporter=tap --test-name-pattern='^A-(0[1-9]|10) ' tests/integration.test.ts
