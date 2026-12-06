@@ -42,8 +42,8 @@ Spec #1 stories 9, 10, 11, 12, 17, 18, 19, 20, 21, 22, 40.
 
 ## Amendment log
 
-- **A4 (Slice plan, Slice 2 modules), proposed 2026-12-05:** `lib/pi.ts` (the `compactExtensionContext` body only) is added to Slice 2's changed modules. Reason: story 22 (manual `/compact` reports success and failure) needs the bridge to settle the promise omp's `ctx.compact` returns (`omp: extensibility/extensions/types.ts:854-855`); a rejection is otherwise unhandled, and a refusal before `onError` leaves compaction marked running ([`survey/model-compaction.md`](survey/model-compaction.md) §B8). `lib/pi.ts` already owns that call (base: `lib/pi.ts:393-398`). It takes effect only when the Blueprint s2 issue carries `blueprint:approved`.
+- **A4 (Slice plan, Slice 2 modules), approved 2026-12-05:** `lib/pi.ts` (the `compactExtensionContext` body only) is added to Slice 2's changed modules. Reason: story 22 (manual `/compact` reports success and failure) needs the bridge to settle the promise omp's `ctx.compact` returns (`omp: extensibility/extensions/types.ts:854-855`); a rejection is otherwise unhandled, and a refusal before `onError` leaves compaction marked running ([`survey/model-compaction.md`](survey/model-compaction.md) §B8). `lib/pi.ts` already owns that call (base: `lib/pi.ts:393-398`). In effect since the Blueprint s2 issue (#4) carries `blueprint:approved`.
 
 ## Approval
 
-Pending.
+Approved 2026-12-05 (`blueprint:approved` on #4), as drafted, with no Override: every Decision register entry D2-01–D2-26, including the Spec implementation-decision refinements D2-05 (`model_select` synthesis), D2-08 (`session_compact_failed` synthesis, skip after before-compact reported as cancelled), D2-11 with Amendment A4 (`lib/pi.ts` added), and D2-26 (sharded gate in place of `npm test`). Approval confirms every seam in `tests/` (`omp-host`, `pi`, `acceptance`) as user-confirmed.
