@@ -164,38 +164,6 @@ function createIndexListApiHarness(omp: boolean) {
   return { tools, commands, registered, api };
 }
 
-test("OH-27 composition root under an omp-shaped fake", () => {
-  const harness = createIndexListApiHarness(true);
-  telegramExtension(harness.api);
-  assert.deepEqual(
-    harness.registered
-      .map(([name]) => name)
-      .filter((name) => name !== "resources_discover")
-      .sort(),
-    [
-      "agent_end",
-      "agent_start",
-      "before_agent_start",
-      "input",
-      "message_end",
-      "message_start",
-      "message_update",
-      "model_select",
-      "session_before_compact",
-      "session_compact",
-      "session_compact_failed",
-      "session_shutdown",
-      "session_start",
-      "tool_execution_end",
-      "tool_execution_start",
-      "tool_execution_update",
-      "turn_end",
-      "ui_prompt_end",
-      "ui_prompt_start",
-    ],
-  );
-});
-
 test("OH-28 composition root under a Pi-shaped fake keeps the base list", () => {
   const harness = createIndexListApiHarness(false);
   telegramExtension(harness.api);
@@ -224,6 +192,40 @@ test("OH-28 composition root under a Pi-shaped fake keeps the base list", () => 
       "ui_prompt_end",
       "agent_end",
       "agent_settled",
+    ],
+  );
+});
+
+test("OH-30 composition root under an omp-shaped fake registers the Slice 2 adapter handlers (replaces OH-27)", () => {
+  const harness = createIndexListApiHarness(true);
+  telegramExtension(harness.api);
+  assert.deepEqual(
+    harness.registered
+      .map(([name]) => name)
+      .filter((name) => name !== "resources_discover")
+      .sort(),
+    [
+      "agent_end",
+      "agent_start",
+      "auto_compaction_end",
+      "auto_compaction_start",
+      "before_agent_start",
+      "input",
+      "message_end",
+      "message_start",
+      "message_update",
+      "session_before_compact",
+      "session_before_compact",
+      "session_compact",
+      "session_shutdown",
+      "session_start",
+      "tool_execution_end",
+      "tool_execution_start",
+      "tool_execution_update",
+      "turn_end",
+      "turn_start",
+      "ui_prompt_end",
+      "ui_prompt_start",
     ],
   );
 });

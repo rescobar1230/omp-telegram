@@ -554,3 +554,336 @@ test("Pi context helpers expose model, idle, pending-message, and compact adapte
   assert.equal(hasExtensionContextPendingMessages(ctx), false);
   assert.deepEqual(events, ["compact", "complete"]);
 });
+
+type CompactCallbacks = NonNullable<Parameters<ExtensionContext["compact"]>[0]>;
+type CompactEvent = ["complete", unknown] | ["error", Error];
+
+const COMPACT_RESULT = {
+  summary: "kept",
+  firstKeptEntryId: "entry-1",
+  tokensBefore: 1000,
+};
+const COMPACT_ERROR = new Error("Compaction already in progress");
+const LATE_ERROR = new Error("late host error");
+
+function createCompactRecorder(extra: Record<string, unknown> = {}) {
+  const events: CompactEvent[] = [];
+  const callbacks = {
+    ...extra,
+    onComplete: (result: unknown) => {
+      events.push(["complete", result]);
+    },
+    onError: (error: Error) => {
+      events.push(["error", error]);
+    },
+  } as unknown as CompactCallbacks;
+  return { events, callbacks };
+}
+
+function createCompactContext(compact: (options: CompactCallbacks) => unknown) {
+  const calls: CompactCallbacks[] = [];
+  const ctx = {
+    compact: (options: CompactCallbacks) => {
+      calls.push(options);
+      return compact(options);
+    },
+  } as unknown as ExtensionContext;
+  return { ctx, calls };
+}
+
+function nextTurn(): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setImmediate(resolve);
+  return promise;
+}
+
+// Records every unhandled rejection raised while `run` executes and during one
+// following setImmediate turn; the listener is removed before returning.
+async function collectUnhandledRejections(
+  run: () => void | Promise<void>,
+): Promise<unknown[]> {
+  const reasons: unknown[] = [];
+  const listener = (reason: unknown) => {
+    reasons.push(reason);
+  };
+  process.on("unhandledRejection", listener);
+  try {
+    await run();
+    await nextTurn();
+  } finally {
+    process.off("unhandledRejection", listener);
+  }
+  return reasons;
+}
+
+test("PC-01 Pi shape: synchronous `onComplete`", () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "complete");
+  assert.equal(rec.events[0]![1], COMPACT_RESULT);
+});
+
+test("PC-02 Pi shape: synchronous `onError`", () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    options.onError?.(COMPACT_ERROR);
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+});
+
+test("PC-03 Pi shape: deferred `onComplete` after an `undefined` return", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    setImmediate(() => options.onComplete?.(COMPACT_RESULT as never));
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 0);
+  await nextTurn();
+  await nextTurn();
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "complete");
+  assert.equal(rec.events[0]![1], COMPACT_RESULT);
+});
+
+test("PC-04 omp shape: fulfils after `onComplete`", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async (options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+  });
+  const unhandled = await collectUnhandledRejections(() => {
+    compactExtensionContext(c.ctx, rec.callbacks);
+  });
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "complete");
+  assert.equal(rec.events[0]![1], COMPACT_RESULT);
+  assert.deepEqual(unhandled, []);
+});
+
+test("PC-05 omp shape: fulfils after `onError`", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async (options) => {
+    options.onError?.(COMPACT_ERROR);
+  });
+  const unhandled = await collectUnhandledRejections(() => {
+    compactExtensionContext(c.ctx, rec.callbacks);
+  });
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+  assert.deepEqual(unhandled, []);
+});
+
+test("PC-06 omp shape: fulfils with no callback", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async () => {});
+  compactExtensionContext(c.ctx, rec.callbacks);
+  await nextTurn();
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1] instanceof Error, true);
+  const error = rec.events[0]![1];
+  assert.ok(error instanceof Error);
+  assert.equal(error.message, "Compaction did not run.");
+});
+
+test("PC-07 omp shape: rejects after `onError`", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async (options) => {
+    options.onError?.(COMPACT_ERROR);
+    throw COMPACT_ERROR;
+  });
+  const unhandled = await collectUnhandledRejections(() => {
+    compactExtensionContext(c.ctx, rec.callbacks);
+  });
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+  assert.deepEqual(unhandled, []);
+});
+
+test("PC-08 omp shape: rejects before any callback", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async () => {
+    throw COMPACT_ERROR;
+  });
+  const unhandled = await collectUnhandledRejections(() => {
+    compactExtensionContext(c.ctx, rec.callbacks);
+  });
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+  assert.deepEqual(unhandled, []);
+});
+
+test("PC-09 omp shape: rejects after `onComplete`", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async (options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+    throw COMPACT_ERROR;
+  });
+  const unhandled = await collectUnhandledRejections(() => {
+    compactExtensionContext(c.ctx, rec.callbacks);
+  });
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "complete");
+  assert.equal(rec.events[0]![1], COMPACT_RESULT);
+  assert.deepEqual(unhandled, []);
+});
+
+test("PC-10 host calls `onComplete` twice", () => {
+  const rec = createCompactRecorder();
+  const second = { summary: "second" };
+  const c = createCompactContext((options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+    options.onComplete?.(second as never);
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "complete");
+  assert.equal(rec.events[0]![1], COMPACT_RESULT);
+});
+
+test("PC-11 host calls `onError` twice", () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    options.onError?.(COMPACT_ERROR);
+    options.onError?.(LATE_ERROR);
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+});
+
+test("PC-12 host calls `onComplete` then `onError`", () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+    options.onError?.(COMPACT_ERROR);
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "complete");
+  assert.equal(rec.events[0]![1], COMPACT_RESULT);
+});
+
+test("PC-13 host calls `onError` then `onComplete`", () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    options.onError?.(COMPACT_ERROR);
+    options.onComplete?.(COMPACT_RESULT as never);
+    return undefined;
+  });
+  compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+});
+
+test("PC-14 late `onComplete` after a no-callback fulfilment", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async () => {});
+  compactExtensionContext(c.ctx, rec.callbacks);
+  await nextTurn();
+  c.calls[0]!.onComplete?.(COMPACT_RESULT as never);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(Reflect.get(Object(rec.events[0]![1]), "message"), "Compaction did not run.");
+});
+
+test("PC-15 late `onError` after a rejection settled the caller", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async () => {
+    throw COMPACT_ERROR;
+  });
+  const unhandled = await collectUnhandledRejections(() => {
+    compactExtensionContext(c.ctx, rec.callbacks);
+  });
+  c.calls[0]!.onError?.(LATE_ERROR);
+  assert.equal(rec.events.length, 1);
+  assert.equal(rec.events[0]![0], "error");
+  assert.equal(rec.events[0]![1], COMPACT_ERROR);
+  assert.deepEqual(unhandled, []);
+});
+
+test("PC-16 synchronous throw from `ctx.compact`", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(() => {
+    throw COMPACT_ERROR;
+  });
+  assert.throws(
+    () => compactExtensionContext(c.ctx, rec.callbacks),
+    (error: unknown) => error === COMPACT_ERROR,
+  );
+  await nextTurn();
+  assert.equal(rec.events.length, 0);
+});
+
+test("PC-17 other own fields reach `ctx.compact`", () => {
+  const signal = new AbortController().signal;
+  const rec = createCompactRecorder({
+    customInstructions: "keep open todos",
+    mode: "snapcompact",
+    signal,
+  });
+  const c = createCompactContext(() => undefined);
+  compactExtensionContext(c.ctx, rec.callbacks);
+  const options = c.calls[0]!;
+  const mode: unknown = Reflect.get(options, "mode");
+  const receivedSignal: unknown = Reflect.get(options, "signal");
+  assert.equal(options.customInstructions, "keep open todos");
+  assert.equal(mode, "snapcompact");
+  assert.equal(receivedSignal, signal);
+  assert.equal(typeof options.onComplete, "function");
+  assert.equal(typeof options.onError, "function");
+});
+
+test("PC-18 `ctx.compact` called exactly once", async () => {
+  const piRec = createCompactRecorder();
+  const pi = createCompactContext((options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+    return undefined;
+  });
+  compactExtensionContext(pi.ctx, piRec.callbacks);
+  const ompRec = createCompactRecorder();
+  const omp = createCompactContext(async (options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+  });
+  compactExtensionContext(omp.ctx, ompRec.callbacks);
+  await nextTurn();
+  assert.equal(pi.calls.length, 1);
+  assert.equal(omp.calls.length, 1);
+});
+
+test("PC-19 omp shape: return value", async () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext(async (options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+  });
+  const returned: unknown = compactExtensionContext(c.ctx, rec.callbacks);
+  await nextTurn();
+  assert.equal(returned, undefined);
+});
+
+test("PC-20 Pi shape: return value", () => {
+  const rec = createCompactRecorder();
+  const c = createCompactContext((options) => {
+    options.onComplete?.(COMPACT_RESULT as never);
+    return undefined;
+  });
+  const returned: unknown = compactExtensionContext(c.ctx, rec.callbacks);
+  assert.equal(returned, undefined);
+});
