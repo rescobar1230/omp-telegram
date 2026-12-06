@@ -691,7 +691,9 @@ test("PC-06 omp shape: fulfils with no callback", async () => {
   assert.equal(rec.events.length, 1);
   assert.equal(rec.events[0]![0], "error");
   assert.equal(rec.events[0]![1] instanceof Error, true);
-  assert.equal((rec.events[0]![1] as Error).message, "Compaction did not run.");
+  const error = rec.events[0]![1];
+  assert.ok(error instanceof Error);
+  assert.equal(error.message, "Compaction did not run.");
 });
 
 test("PC-07 omp shape: rejects after `onError`", async () => {
@@ -799,7 +801,9 @@ test("PC-14 late `onComplete` after a no-callback fulfilment", async () => {
   c.calls[0]!.onComplete?.(COMPACT_RESULT as never);
   assert.equal(rec.events.length, 1);
   assert.equal(rec.events[0]![0], "error");
-  assert.equal((rec.events[0]![1] as Error).message, "Compaction did not run.");
+  const error = rec.events[0]![1];
+  assert.ok(error instanceof Error);
+  assert.equal(error.message, "Compaction did not run.");
 });
 
 test("PC-15 late `onError` after a rejection settled the caller", async () => {
@@ -839,13 +843,12 @@ test("PC-17 other own fields reach `ctx.compact`", () => {
   });
   const c = createCompactContext(() => undefined);
   compactExtensionContext(c.ctx, rec.callbacks);
-  const options = c.calls[0]! as CompactCallbacks & {
-    mode?: unknown;
-    signal?: unknown;
-  };
+  const options = c.calls[0]!;
+  const mode: unknown = Reflect.get(options, "mode");
+  const receivedSignal: unknown = Reflect.get(options, "signal");
   assert.equal(options.customInstructions, "keep open todos");
-  assert.equal(options.mode, "snapcompact");
-  assert.equal(options.signal, signal);
+  assert.equal(mode, "snapcompact");
+  assert.equal(receivedSignal, signal);
   assert.equal(typeof options.onComplete, "function");
   assert.equal(typeof options.onError, "function");
 });

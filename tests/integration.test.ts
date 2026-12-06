@@ -21960,21 +21960,45 @@ test("A-11 TUI model change shows in Telegram at the next run", async t => {
     if (method === "sendMessage" || method === "sendRichMessage") {
       const text = getRuntimeTelegramApiText(body);
       if (text === "<b>🤖 Choose a model:</b>") {
-        const markup = body.reply_markup as { inline_keyboard?: Array<Array<{ text?: string }>> } | undefined;
-        menuLabels.push((markup?.inline_keyboard ?? []).flat().map(button => String(button.text ?? "")));
+        const markup = body.reply_markup;
+        const keyboard: unknown[] =
+          typeof markup === "object" &&
+          markup !== null &&
+          "inline_keyboard" in markup &&
+          Array.isArray(markup.inline_keyboard)
+            ? markup.inline_keyboard
+            : [];
+        menuLabels.push(
+          keyboard.flat().map(button => {
+            const label =
+              typeof button === "object" &&
+              button !== null &&
+              "text" in button
+                ? button.text
+                : undefined;
+            return typeof label === "string" ? label : "";
+          }),
+        );
       }
       return createRuntimeTelegramApiResponse({ message_id: 100 + menuLabels.length });
     }
     throw new Error(`Unexpected Telegram API method: ${method}`);
   });
-  const ctx = createRuntimeModelContext({ model: modelA, availableModels: [modelA, modelB] });
+  const statusCalls: string[] = [];
+  const ctx = createRuntimeModelContext({
+    model: modelA,
+    availableModels: [modelA, modelB],
+    setStatus: (_slot, text) => {
+      statusCalls.push(text);
+    },
+  });
   try {
     await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
     await writeRuntimeTelegramLocks({});
     (await getRuntimeTelegramExtension())(pi);
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
-    (ctx as { model?: RuntimeModelFixture }).model = modelB;
+    Reflect.set(ctx, "model", modelB);
     await emit("agent_start", { type: "agent_start" }, ctx);
     await emit("agent_end", { messages: [] }, ctx);
     firstUpdates.resolve(createRuntimeTelegramApiResponse([
@@ -22029,14 +22053,38 @@ test("A-12 model change inside a run shows at `turn_start`", async t => {
     if (method === "sendMessage" || method === "sendRichMessage") {
       const text = getRuntimeTelegramApiText(body);
       if (text === "<b>🤖 Choose a model:</b>") {
-        const markup = body.reply_markup as { inline_keyboard?: Array<Array<{ text?: string }>> } | undefined;
-        menuLabels.push((markup?.inline_keyboard ?? []).flat().map(button => String(button.text ?? "")));
+        const markup = body.reply_markup;
+        const keyboard: unknown[] =
+          typeof markup === "object" &&
+          markup !== null &&
+          "inline_keyboard" in markup &&
+          Array.isArray(markup.inline_keyboard)
+            ? markup.inline_keyboard
+            : [];
+        menuLabels.push(
+          keyboard.flat().map(button => {
+            const label =
+              typeof button === "object" &&
+              button !== null &&
+              "text" in button
+                ? button.text
+                : undefined;
+            return typeof label === "string" ? label : "";
+          }),
+        );
       }
       return createRuntimeTelegramApiResponse({ message_id: 100 + menuLabels.length });
     }
     throw new Error(`Unexpected Telegram API method: ${method}`);
   });
-  const ctx = createRuntimeModelContext({ model: modelA, availableModels: [modelA, modelB] });
+  const statusCalls: string[] = [];
+  const ctx = createRuntimeModelContext({
+    model: modelA,
+    availableModels: [modelA, modelB],
+    setStatus: (_slot, text) => {
+      statusCalls.push(text);
+    },
+  });
   try {
     await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
     await writeRuntimeTelegramLocks({});
@@ -22044,7 +22092,7 @@ test("A-12 model change inside a run shows at `turn_start`", async t => {
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("agent_start", { type: "agent_start" }, ctx);
-    (ctx as { model?: RuntimeModelFixture }).model = modelB;
+    Reflect.set(ctx, "model", modelB);
     await emit("turn_start", { turnIndex: 1, timestamp: 0 }, ctx);
     firstUpdates.resolve(createRuntimeTelegramApiResponse([
       {
@@ -22098,17 +22146,22 @@ test("A-13 unchanged model stays quiet; a change updates status", async t => {
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("agent_start", { type: "agent_start" }, ctx);
     let settled = -1;
-    while (statusCalls.length !== settled) {
-      settled = statusCalls.length;
+    for (let poll = 0; poll < 25; poll++) {
+      const count = statusCalls.length;
       await waitForTimeout(200, undefined, { signal: t.signal });
+      if (statusCalls.length === count) {
+        settled = count;
+        break;
+      }
     }
-    const n0 = statusCalls.length;
-    (ctx as { model?: RuntimeModelFixture }).model = { provider: "openai", id: "gpt-a", reasoning: true };
+    assert.notEqual(settled, -1, "status count did not stabilize");
+    const n0 = settled;
+    Reflect.set(ctx, "model", { provider: "openai", id: "gpt-a", reasoning: true });
     await emit("turn_start", { turnIndex: 1, timestamp: 0 }, ctx);
     await emit("turn_start", { turnIndex: 2, timestamp: 0 }, ctx);
     await waitForTimeout(200, undefined, { signal: t.signal });
     const n1 = statusCalls.length;
-    (ctx as { model?: RuntimeModelFixture }).model = modelB;
+    Reflect.set(ctx, "model", modelB);
     await emit("turn_start", { turnIndex: 3, timestamp: 0 }, ctx);
     await waitForCondition(() => statusCalls.length > n1, 2000, t.signal).catch(() => {});
     const n2 = statusCalls.length;
@@ -22124,7 +22177,7 @@ test("A-13 unchanged model stays quiet; a change updates status", async t => {
 test("A-14 Telegram model pick stops and continues the active omp run", async t => {
   const telegramConfig = await createRuntimeTelegramConfigFixture();
   const modelA = createRuntimeModel("openai", "gpt-a", true);
-  const modelB = createRuntimeModel("anthropic", "claude-b", false);
+  const modelB = createRuntimeModel("anthropic", "claude-b", true);
   const dispatched: RuntimeHarnessMessage[] = [];
   const setModels: string[] = [];
   let idle = true;
@@ -22253,7 +22306,16 @@ test("A-15 automatic compaction failure sends a failure notice", async t => {
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
       action: "context-full",
@@ -22294,7 +22356,16 @@ test("A-16 aborted automatic compaction sends a cancelled notice", async t => {
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
       action: "context-full",
@@ -22360,7 +22431,16 @@ test("A-17 benign skip sends no failure notice", async t => {
     await waitForTimeout(300, undefined, { signal: t.signal });
     assert.deepEqual([...sentTexts], []);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
       action: "context-full",
@@ -22424,7 +22504,16 @@ test("A-18 no failure notice while omp retries; only the final outcome", async t
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
       action: "context-full",
@@ -22436,7 +22525,16 @@ test("A-18 no failure notice while omp retries; only the final outcome", async t
     await waitForTimeout(300, undefined, { signal: t.signal });
     assert.deepEqual(sentTexts, ["**🗜 Compaction started.**"]);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "handoff" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
       action: "context-full",
@@ -22484,7 +22582,16 @@ test("A-19 compaction typing stops when automatic compaction ends", async t => {
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await waitForCondition(() => typingAt.length >= 1, 5_000, t.signal);
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
@@ -22544,10 +22651,24 @@ test("A-20 manual `/compact` reports success under omp", async t => {
       sentTexts.push(text);
       const messageId = 100 + sentTexts.length;
       if (text === "<b>Compact session?</b>") {
-        confirmation = {
-          messageId,
-          data: (body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!.callback_data,
-        };
+        const markup = body.reply_markup;
+        const keyboard: unknown[] =
+          typeof markup === "object" &&
+          markup !== null &&
+          "inline_keyboard" in markup &&
+          Array.isArray(markup.inline_keyboard)
+            ? markup.inline_keyboard
+            : [];
+        const row = keyboard[0];
+        const button = Array.isArray(row) ? row[0] : undefined;
+        const data =
+          typeof button === "object" &&
+          button !== null &&
+          "callback_data" in button &&
+          typeof button.callback_data === "string"
+            ? button.callback_data
+            : undefined;
+        if (data !== undefined) confirmation = { messageId, data };
       }
       return createRuntimeTelegramApiResponse({ message_id: messageId });
     }
@@ -22647,10 +22768,24 @@ test("A-21 manual `/compact` reports a failure once, with no unhandled rejection
       sentTexts.push(text);
       const messageId = 100 + sentTexts.length;
       if (text === "<b>Compact session?</b>") {
-        confirmation = {
-          messageId,
-          data: (body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!.callback_data,
-        };
+        const markup = body.reply_markup;
+        const keyboard: unknown[] =
+          typeof markup === "object" &&
+          markup !== null &&
+          "inline_keyboard" in markup &&
+          Array.isArray(markup.inline_keyboard)
+            ? markup.inline_keyboard
+            : [];
+        const row = keyboard[0];
+        const button = Array.isArray(row) ? row[0] : undefined;
+        const data =
+          typeof button === "object" &&
+          button !== null &&
+          "callback_data" in button &&
+          typeof button.callback_data === "string"
+            ? button.callback_data
+            : undefined;
+        if (data !== undefined) confirmation = { messageId, data };
       }
       return createRuntimeTelegramApiResponse({ message_id: messageId });
     }
@@ -22770,10 +22905,24 @@ test("A-22 manual `/compact` that omp refuses before starting still reports", as
       sentTexts.push(text);
       const messageId = 100 + sentTexts.length;
       if (text === "<b>Compact session?</b>") {
-        confirmation = {
-          messageId,
-          data: (body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!.callback_data,
-        };
+        const markup = body.reply_markup;
+        const keyboard: unknown[] =
+          typeof markup === "object" &&
+          markup !== null &&
+          "inline_keyboard" in markup &&
+          Array.isArray(markup.inline_keyboard)
+            ? markup.inline_keyboard
+            : [];
+        const row = keyboard[0];
+        const button = Array.isArray(row) ? row[0] : undefined;
+        const data =
+          typeof button === "object" &&
+          button !== null &&
+          "callback_data" in button &&
+          typeof button.callback_data === "string"
+            ? button.callback_data
+            : undefined;
+        if (data !== undefined) confirmation = { messageId, data };
       }
       return createRuntimeTelegramApiResponse({ message_id: messageId });
     }
@@ -22929,7 +23078,16 @@ test("A-24 omp fallback chain that ends in success reports completion only", asy
     await emit("session_start", { type: "session_start" }, ctx);
     await commands.get("telegram-connect")?.handler("", ctx);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",
       action: "context-full",
@@ -22939,7 +23097,16 @@ test("A-24 omp fallback chain that ends in success reports completion only", asy
       errorMessage: "Auto-compaction failed: boom; trying the next preferred compaction method.",
     }, ctx);
     await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "handoff" }, ctx);
-    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit(
+      "session_before_compact",
+      {
+        type: "session_before_compact",
+        preparation: {},
+        branchEntries: [],
+        signal: new AbortController().signal,
+      },
+      ctx,
+    );
     await emit("session_compact", { type: "session_compact", compactionEntry: {}, fromExtension: false }, ctx);
     await emit("auto_compaction_end", {
       type: "auto_compaction_end",

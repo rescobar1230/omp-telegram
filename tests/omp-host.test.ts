@@ -566,7 +566,7 @@ const END_FAIL_OVF = {
 const END_BARE = { ...ACE, action: "context-full" };
 
 function fieldOf(event: unknown, key: string): unknown {
-  return (event as Record<string, unknown>)[key];
+  return Reflect.get(Object(event), key);
 }
 
 function failed(reason: string, aborted: boolean, errorMessage?: string) {
@@ -739,8 +739,8 @@ test("OH-36 first `agent_start` with a model: `model_select` first, then `agent_
     ["m2", ms(M_A, undefined), CTX_A],
     ["s1", START, CTX_A],
   ]);
-  assert.equal((calls[0]![1] as { model?: unknown }).model, M_A);
-  assert.equal((calls[1]![1] as { model?: unknown }).model, M_A);
+  assert.equal(fieldOf(calls[0]![1], "model"), M_A);
+  assert.equal(fieldOf(calls[1]![1], "model"), M_A);
   assert.equal(calls[0]![2], CTX_A);
   assert.equal(calls[2]![1], START);
 });
@@ -792,11 +792,8 @@ test("OH-40 id change emits `model_select` with the previous model", async () =>
     ["m1", ms(M_B, M_A), CTX_B],
     ["m2", ms(M_B, M_A), CTX_B],
   ]);
-  assert.equal((calls[2]![1] as { model?: unknown }).model, M_B);
-  assert.equal(
-    (calls[2]![1] as { previousModel?: unknown }).previousModel,
-    M_A,
-  );
+  assert.equal(fieldOf(calls[2]![1], "model"), M_B);
+  assert.equal(fieldOf(calls[2]![1], "previousModel"), M_A);
 });
 
 test("OH-41 provider change emits `model_select` with the previous model", async () => {
@@ -815,10 +812,7 @@ test("OH-42 `previousModel` is the baseline object; an equal model does not repl
   await emit("turn_start", TURN, CTX_A2);
   await emit("turn_start", TURN, CTX_B);
   assert.deepEqual(calls.map(([id]) => id), ["m1", "m2", "m1", "m2"]);
-  assert.equal(
-    (calls[2]![1] as { previousModel?: unknown }).previousModel,
-    M_A,
-  );
+  assert.equal(fieldOf(calls[2]![1], "previousModel"), M_A);
 });
 
 test("OH-43 `session_start` sets the baseline and emits no `model_select`", async () => {
@@ -828,10 +822,7 @@ test("OH-43 `session_start` sets the baseline and emits no `model_select`", asyn
   await emit("turn_start", TURN, CTX_B);
   assert.deepEqual(calls.map(([id]) => id), ["ss", "s1", "m1", "m2"]);
   assert.deepEqual(calls[2]![1], ms(M_B, M_A));
-  assert.equal(
-    (calls[2]![1] as { previousModel?: unknown }).previousModel,
-    M_A,
-  );
+  assert.equal(fieldOf(calls[2]![1], "previousModel"), M_A);
 });
 
 test("OH-44 `session_start` without a model clears the baseline", async () => {
@@ -1014,7 +1005,13 @@ test("OH-55 before-compact seen in the first method, skipped in the last: cancel
     ["f1", failed("threshold", true), CTX],
     ["f2", failed("threshold", true), CTX],
   ]);
-  assert.equal(Object.hasOwn(calls[0]![1] as object, "errorMessage"), false);
+  const failure = calls[0]![1];
+  assert.equal(
+    typeof failure === "object" &&
+      failure !== null &&
+      Object.hasOwn(failure, "errorMessage"),
+    false,
+  );
 });
 
 test("OH-56 rule 4: aborted end synthesizes `aborted: true` without `errorMessage`", async () => {
@@ -1026,7 +1023,13 @@ test("OH-56 rule 4: aborted end synthesizes `aborted: true` without `errorMessag
     ["f1", failed("threshold", true), CTX],
     ["f2", failed("threshold", true), CTX],
   ]);
-  assert.equal(Object.hasOwn(calls[0]![1] as object, "errorMessage"), false);
+  const failure = calls[0]![1];
+  assert.equal(
+    typeof failure === "object" &&
+      failure !== null &&
+      Object.hasOwn(failure, "errorMessage"),
+    false,
+  );
 });
 
 test("OH-57 rule 4: aborted end with `errorMessage` carries it", async () => {
