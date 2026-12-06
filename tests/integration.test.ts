@@ -21936,6 +21936,1028 @@ test("A-10 Pi host path unchanged", async t => {
   }
 }, 20_000);
 
+test("A-11 TUI model change shows in Telegram at the next run", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const modelA = createRuntimeModel("openai", "gpt-a", true);
+  const modelB = createRuntimeModel("anthropic", "claude-b", true);
+  const menuLabels: string[][] = [];
+  const firstUpdates = createRuntimeDeferredResponse();
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  let getUpdatesCalls = 0;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1) return firstUpdates.promise;
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(new DOMException("stop", "AbortError"));
+        else init?.signal?.addEventListener("abort", () => reject(new DOMException("stop", "AbortError")), { once: true });
+      });
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      const text = getRuntimeTelegramApiText(body);
+      if (text === "<b>🤖 Choose a model:</b>") {
+        const markup = body.reply_markup as { inline_keyboard?: Array<Array<{ text?: string }>> } | undefined;
+        menuLabels.push((markup?.inline_keyboard ?? []).flat().map(button => String(button.text ?? "")));
+      }
+      return createRuntimeTelegramApiResponse({ message_id: 100 + menuLabels.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeModelContext({ model: modelA, availableModels: [modelA, modelB] });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    (ctx as { model?: RuntimeModelFixture }).model = modelB;
+    await emit("agent_start", { type: "agent_start" }, ctx);
+    await emit("agent_end", { messages: [] }, ctx);
+    firstUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 1,
+        message: {
+          message_id: 10,
+          chat: { id: 77, type: "private" },
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          text: "/model",
+        },
+      },
+    ]));
+    await waitForRuntimeState(t, "model menu", () => menuLabels.length >= 1);
+    assert.equal(
+      menuLabels.some(labels => labels.some(label => label.startsWith("🟢 ") && label.includes("anthropic/claude-b"))),
+      true,
+    );
+    assert.equal(
+      menuLabels.some(labels => labels.some(label => label.startsWith("🟢 ") && label.includes("openai/gpt-a"))),
+      false,
+    );
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-12 model change inside a run shows at `turn_start`", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const modelA = createRuntimeModel("openai", "gpt-a", true);
+  const modelB = createRuntimeModel("anthropic", "claude-b", true);
+  const menuLabels: string[][] = [];
+  const firstUpdates = createRuntimeDeferredResponse();
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  let getUpdatesCalls = 0;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1) return firstUpdates.promise;
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(new DOMException("stop", "AbortError"));
+        else init?.signal?.addEventListener("abort", () => reject(new DOMException("stop", "AbortError")), { once: true });
+      });
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      const text = getRuntimeTelegramApiText(body);
+      if (text === "<b>🤖 Choose a model:</b>") {
+        const markup = body.reply_markup as { inline_keyboard?: Array<Array<{ text?: string }>> } | undefined;
+        menuLabels.push((markup?.inline_keyboard ?? []).flat().map(button => String(button.text ?? "")));
+      }
+      return createRuntimeTelegramApiResponse({ message_id: 100 + menuLabels.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeModelContext({ model: modelA, availableModels: [modelA, modelB] });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("agent_start", { type: "agent_start" }, ctx);
+    (ctx as { model?: RuntimeModelFixture }).model = modelB;
+    await emit("turn_start", { turnIndex: 1, timestamp: 0 }, ctx);
+    firstUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 1,
+        message: {
+          message_id: 10,
+          chat: { id: 77, type: "private" },
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          text: "/model",
+        },
+      },
+    ]));
+    await waitForRuntimeState(t, "model menu", () => menuLabels.length >= 1);
+    assert.equal(
+      menuLabels.some(labels => labels.some(label => label.startsWith("🟢 ") && label.includes("anthropic/claude-b"))),
+      true,
+    );
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-13 unchanged model stays quiet; a change updates status", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const modelA = createRuntimeModel("openai", "gpt-a", true);
+  const modelB = createRuntimeModel("anthropic", "claude-b", true);
+  const statusCalls: string[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  const restoreFetch = setTestFetch(async input => {
+    const method = getRuntimeTelegramApiMethod(input);
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") throw new DOMException("stop", "AbortError");
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeModelContext({
+    model: modelA,
+    availableModels: [modelA, modelB],
+    setStatus: (_slot, text) => {
+      statusCalls.push(text);
+    },
+  });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("agent_start", { type: "agent_start" }, ctx);
+    let settled = -1;
+    while (statusCalls.length !== settled) {
+      settled = statusCalls.length;
+      await waitForTimeout(200, undefined, { signal: t.signal });
+    }
+    const n0 = statusCalls.length;
+    (ctx as { model?: RuntimeModelFixture }).model = { provider: "openai", id: "gpt-a", reasoning: true };
+    await emit("turn_start", { turnIndex: 1, timestamp: 0 }, ctx);
+    await emit("turn_start", { turnIndex: 2, timestamp: 0 }, ctx);
+    await waitForTimeout(200, undefined, { signal: t.signal });
+    const n1 = statusCalls.length;
+    (ctx as { model?: RuntimeModelFixture }).model = modelB;
+    await emit("turn_start", { turnIndex: 3, timestamp: 0 }, ctx);
+    await waitForCondition(() => statusCalls.length > n1, 2000, t.signal).catch(() => {});
+    const n2 = statusCalls.length;
+    assert.equal(n1, n0);
+    assert.equal(n2 > n1, true);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-14 Telegram model pick stops and continues the active omp run", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const modelA = createRuntimeModel("openai", "gpt-a", true);
+  const modelB = createRuntimeModel("anthropic", "claude-b", false);
+  const dispatched: RuntimeHarnessMessage[] = [];
+  const setModels: string[] = [];
+  let idle = true;
+  let abortCount = 0;
+  let menuMessageId: number | undefined;
+  const secondUpdates = createRuntimeDeferredResponse();
+  const { pi, commands, emit } = createRuntimeOmpPiHarness({
+    sendUserMessage: content => {
+      dispatched.push(content);
+    },
+    setModel: async model => {
+      setModels.push(`${model.provider}/${model.id}`);
+      return true;
+    },
+    setThinkingLevel: () => {},
+  });
+  let getUpdatesCalls = 0;
+  let nextMessageId = 100;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1)
+        return createRuntimeTelegramApiResponse([
+          {
+            _: "other",
+            update_id: 1,
+            message: {
+              message_id: 40,
+              chat: { id: 99, type: "private" },
+              from: { id: 77, is_bot: false, first_name: "Test" },
+              text: "/model",
+            },
+          },
+        ]);
+      if (getUpdatesCalls === 2) return secondUpdates.promise;
+      throw new DOMException("stop", "AbortError");
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      const text = getRuntimeTelegramApiText(body);
+      const messageId = nextMessageId++;
+      if (text === "<b>🤖 Choose a model:</b>") menuMessageId = messageId;
+      return createRuntimeTelegramApiResponse({ message_id: messageId });
+    }
+    if (method === "editMessageText") return createRuntimeTelegramApiResponse(true);
+    if (method === "answerCallbackQuery") return createRuntimeTelegramApiResponse(true);
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeModelContext({
+    model: modelA,
+    availableModels: [modelA, modelB],
+    isIdle: () => idle,
+    abort: () => {
+      abortCount += 1;
+    },
+  });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await waitForCondition(() => menuMessageId !== undefined, 5_000, t.signal);
+    idle = false;
+    await emit("agent_start", { type: "agent_start" }, ctx);
+    secondUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 2,
+        callback_query: {
+          id: "cb-1",
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          data: "model:pick:1",
+          message: { message_id: menuMessageId, chat: { id: 99, type: "private" } },
+        },
+      },
+    ]));
+    await waitForCondition(() => abortCount === 1, 5_000, t.signal);
+    assert.deepEqual(setModels, ["anthropic/claude-b"]);
+    idle = true;
+    await emit("agent_end", {
+      messages: [
+        { role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "" }] },
+      ],
+    }, ctx);
+    const prefix = "[telegram] Continue from the last unfinished step. Model: anthropic/claude-b";
+    await waitForCondition(
+      () => dispatched.some(content => getRuntimeHarnessMessageText(content).startsWith(prefix)),
+      5_000,
+      t.signal,
+    );
+    assert.equal(
+      dispatched.filter(content => getRuntimeHarnessMessageText(content).startsWith(prefix)).length,
+      1,
+    );
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-15 automatic compaction failure sends a failure notice", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") throw new DOMException("stop", "AbortError");
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      sentTexts.push(getRuntimeTelegramApiText(parseJsonRequestBody(init)));
+      return createRuntimeTelegramApiResponse({ message_id: 100 + sentTexts.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: false,
+      willRetry: false,
+      errorMessage: "Auto-compaction failed: boom",
+    }, ctx);
+    await waitForCondition(() => sentTexts.length === 2, 5_000, t.signal).catch(() => {});
+    assert.deepEqual(sentTexts, ["**🗜 Compaction started.**", "**⚠️ Compaction failed.**"]);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-16 aborted automatic compaction sends a cancelled notice", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") throw new DOMException("stop", "AbortError");
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      sentTexts.push(getRuntimeTelegramApiText(parseJsonRequestBody(init)));
+      return createRuntimeTelegramApiResponse({ message_id: 100 + sentTexts.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: true,
+      willRetry: false,
+    }, ctx);
+    await waitForCondition(() => sentTexts.length === 2, 5_000, t.signal).catch(() => {});
+    assert.deepEqual(sentTexts, ["**🗜 Compaction started.**", "**⚠️ Compaction cancelled.**"]);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-17 benign skip sends no failure notice", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const dispatched: RuntimeHarnessMessage[] = [];
+  const secondUpdates = createRuntimeDeferredResponse();
+  const { pi, commands, emit } = createRuntimeOmpPiHarness({
+    sendUserMessage: content => {
+      dispatched.push(content);
+    },
+  });
+  let getUpdatesCalls = 0;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1) return createRuntimeTelegramApiResponse([]);
+      if (getUpdatesCalls === 2) return secondUpdates.promise;
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(new DOMException("stop", "AbortError"));
+        else init?.signal?.addEventListener("abort", () => reject(new DOMException("stop", "AbortError")), { once: true });
+      });
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      sentTexts.push(getRuntimeTelegramApiText(parseJsonRequestBody(init)));
+      return createRuntimeTelegramApiResponse({ message_id: 100 + sentTexts.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: false,
+      willRetry: false,
+      skipped: true,
+    }, ctx);
+    await waitForTimeout(300, undefined, { signal: t.signal });
+    assert.deepEqual([...sentTexts], []);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: false,
+      willRetry: false,
+      skipped: true,
+      errorMessage: "context-full compaction would not reduce context.",
+    }, ctx);
+    await waitForCondition(
+      () => sentTexts.includes("**⚠️ Compaction cancelled.**"),
+      5_000,
+      t.signal,
+    ).catch(() => {});
+    assert.deepEqual(sentTexts, ["**🗜 Compaction started.**", "**⚠️ Compaction cancelled.**"]);
+    assert.equal(sentTexts.some(text => text.includes("failed")), false);
+    secondUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 2,
+        message: {
+          message_id: 11,
+          chat: { id: 77, type: "private" },
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          text: "after skip",
+        },
+      },
+    ]));
+    await waitForCondition(
+      () => dispatched.some(content => getRuntimeHarnessMessageText(content) === "[telegram] after skip"),
+      2_000,
+      t.signal,
+    );
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-18 no failure notice while omp retries; only the final outcome", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") throw new DOMException("stop", "AbortError");
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      sentTexts.push(getRuntimeTelegramApiText(parseJsonRequestBody(init)));
+      return createRuntimeTelegramApiResponse({ message_id: 100 + sentTexts.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: false,
+      willRetry: false,
+      errorMessage: "Auto-compaction failed: boom; trying the next preferred compaction method.",
+    }, ctx);
+    await waitForTimeout(300, undefined, { signal: t.signal });
+    assert.deepEqual(sentTexts, ["**🗜 Compaction started.**"]);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "handoff" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: false,
+      willRetry: false,
+      errorMessage: "Auto-compaction failed: boom",
+    }, ctx);
+    await waitForCondition(
+      () => sentTexts.includes("**⚠️ Compaction failed.**"),
+      5_000,
+      t.signal,
+    ).catch(() => {});
+    assert.deepEqual(sentTexts, ["**🗜 Compaction started.**", "**⚠️ Compaction failed.**"]);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-19 compaction typing stops when automatic compaction ends", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const typingAt: number[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "sendChatAction") {
+      if (body.action === "typing") typingAt.push(Date.now());
+      return createRuntimeTelegramApiResponse(true);
+    }
+    if (method === "getUpdates") throw new DOMException("stop", "AbortError");
+    if (method === "sendMessage" || method === "sendRichMessage")
+      return createRuntimeTelegramApiResponse({ message_id: 100 });
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await waitForCondition(() => typingAt.length >= 1, 5_000, t.signal);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: true,
+      willRetry: false,
+    }, ctx);
+    const abortEndedAt = Date.now();
+    await waitForTimeout(3_500, undefined, { signal: t.signal });
+    assert.equal(typingAt.some(timestamp => timestamp < abortEndedAt), true);
+    assert.equal(typingAt.some(timestamp => timestamp > abortEndedAt), false);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 15_000);
+
+test("A-20 manual `/compact` reports success under omp", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const rejections: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    rejections.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  const secondUpdates = createRuntimeDeferredResponse();
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  let getUpdatesCalls = 0;
+  let confirmation: { messageId: number; data: string } | undefined;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1)
+        return createRuntimeTelegramApiResponse([
+          {
+            _: "other",
+            update_id: 1,
+            message: {
+              message_id: 30,
+              chat: { id: 77, type: "private" },
+              from: { id: 77, is_bot: false, first_name: "Test" },
+              text: "/compact",
+            },
+          },
+        ]);
+      if (getUpdatesCalls === 2) return secondUpdates.promise;
+      throw new DOMException("stop", "AbortError");
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      const text = getRuntimeTelegramApiText(body);
+      sentTexts.push(text);
+      const messageId = 100 + sentTexts.length;
+      if (text === "<b>Compact session?</b>") {
+        confirmation = {
+          messageId,
+          data: (body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!.callback_data,
+        };
+      }
+      return createRuntimeTelegramApiResponse({ message_id: messageId });
+    }
+    if (method === "editMessageText") {
+      sentTexts.push(getRuntimeTelegramApiText(body));
+      return createRuntimeTelegramApiResponse(true);
+    }
+    if (method === "answerCallbackQuery") return createRuntimeTelegramApiResponse(true);
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext({
+    compact: (options: { onComplete?: (result: unknown) => void }) => {
+      options.onComplete?.({});
+      return Promise.resolve();
+    },
+  });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await waitForCondition(() => confirmation !== undefined, 5_000, t.signal);
+    secondUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 2,
+        callback_query: {
+          id: "confirm-compact",
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          message: { message_id: confirmation!.messageId, chat: { id: 77, type: "private" } },
+          data: confirmation!.data,
+        },
+      },
+    ]));
+    await waitForCondition(
+      () => sentTexts.some(text => text.includes("Compaction completed")),
+      5_000,
+      t.signal,
+    );
+    assert.equal(sentTexts.filter(text => text.includes("Compaction completed")).length, 1);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-21 manual `/compact` reports a failure once, with no unhandled rejection", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const dispatched: RuntimeHarnessMessage[] = [];
+  const rejections: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    rejections.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  const secondUpdates = createRuntimeDeferredResponse();
+  const thirdUpdates = createRuntimeDeferredResponse();
+  const ERR = new Error("boom");
+  const { pi, commands, emit } = createRuntimeOmpPiHarness({
+    sendUserMessage: content => {
+      dispatched.push(content);
+    },
+  });
+  let getUpdatesCalls = 0;
+  let confirmation: { messageId: number; data: string } | undefined;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1)
+        return createRuntimeTelegramApiResponse([
+          {
+            _: "other",
+            update_id: 1,
+            message: {
+              message_id: 30,
+              chat: { id: 77, type: "private" },
+              from: { id: 77, is_bot: false, first_name: "Test" },
+              text: "/compact",
+            },
+          },
+        ]);
+      if (getUpdatesCalls === 2) return secondUpdates.promise;
+      if (getUpdatesCalls === 3) return thirdUpdates.promise;
+      throw new DOMException("stop", "AbortError");
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      const text = getRuntimeTelegramApiText(body);
+      sentTexts.push(text);
+      const messageId = 100 + sentTexts.length;
+      if (text === "<b>Compact session?</b>") {
+        confirmation = {
+          messageId,
+          data: (body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!.callback_data,
+        };
+      }
+      return createRuntimeTelegramApiResponse({ message_id: messageId });
+    }
+    if (method === "editMessageText") {
+      sentTexts.push(getRuntimeTelegramApiText(body));
+      return createRuntimeTelegramApiResponse(true);
+    }
+    if (method === "answerCallbackQuery") return createRuntimeTelegramApiResponse(true);
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext({
+    compact: (options: { onError?: (error: unknown) => void }) => {
+      options.onError?.(ERR);
+      return Promise.reject(ERR);
+    },
+  });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await waitForCondition(() => confirmation !== undefined, 5_000, t.signal);
+    secondUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 2,
+        callback_query: {
+          id: "confirm-compact",
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          message: { message_id: confirmation!.messageId, chat: { id: 77, type: "private" } },
+          data: confirmation!.data,
+        },
+      },
+    ]));
+    await waitForCondition(
+      () => sentTexts.some(text => text.includes("Compaction failed!") && text.includes("boom")),
+      5_000,
+      t.signal,
+    );
+    assert.equal(
+      sentTexts.filter(text => text.includes("Compaction failed!") && text.includes("boom")).length,
+      1,
+    );
+    thirdUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 3,
+        message: {
+          message_id: 31,
+          chat: { id: 77, type: "private" },
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          text: "after failure",
+        },
+      },
+    ]));
+    await waitForCondition(
+      () => dispatched.some(content => getRuntimeHarnessMessageText(content) === "[telegram] after failure"),
+      2_000,
+      t.signal,
+    );
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-22 manual `/compact` that omp refuses before starting still reports", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const dispatched: RuntimeHarnessMessage[] = [];
+  const rejections: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    rejections.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  const secondUpdates = createRuntimeDeferredResponse();
+  const thirdUpdates = createRuntimeDeferredResponse();
+  const ERR = new Error("Compaction already in progress");
+  const { pi, commands, emit } = createRuntimeOmpPiHarness({
+    sendUserMessage: content => {
+      dispatched.push(content);
+    },
+  });
+  let getUpdatesCalls = 0;
+  let confirmation: { messageId: number; data: string } | undefined;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1)
+        return createRuntimeTelegramApiResponse([
+          {
+            _: "other",
+            update_id: 1,
+            message: {
+              message_id: 30,
+              chat: { id: 77, type: "private" },
+              from: { id: 77, is_bot: false, first_name: "Test" },
+              text: "/compact",
+            },
+          },
+        ]);
+      if (getUpdatesCalls === 2) return secondUpdates.promise;
+      if (getUpdatesCalls === 3) return thirdUpdates.promise;
+      throw new DOMException("stop", "AbortError");
+    }
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      const text = getRuntimeTelegramApiText(body);
+      sentTexts.push(text);
+      const messageId = 100 + sentTexts.length;
+      if (text === "<b>Compact session?</b>") {
+        confirmation = {
+          messageId,
+          data: (body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0]![0]!.callback_data,
+        };
+      }
+      return createRuntimeTelegramApiResponse({ message_id: messageId });
+    }
+    if (method === "editMessageText") {
+      sentTexts.push(getRuntimeTelegramApiText(body));
+      return createRuntimeTelegramApiResponse(true);
+    }
+    if (method === "answerCallbackQuery") return createRuntimeTelegramApiResponse(true);
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext({
+    compact: () => Promise.reject(ERR),
+  });
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await waitForCondition(() => confirmation !== undefined, 5_000, t.signal);
+    secondUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 2,
+        callback_query: {
+          id: "confirm-compact",
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          message: { message_id: confirmation!.messageId, chat: { id: 77, type: "private" } },
+          data: confirmation!.data,
+        },
+      },
+    ]));
+    await waitForCondition(
+      () => sentTexts.some(text => text.includes("Compaction failed!") && text.includes("Compaction already in progress")),
+      5_000,
+      t.signal,
+    );
+    assert.equal(
+      sentTexts.filter(text => text.includes("Compaction failed!") && text.includes("Compaction already in progress")).length,
+      1,
+    );
+    thirdUpdates.resolve(createRuntimeTelegramApiResponse([
+      {
+        _: "other",
+        update_id: 3,
+        message: {
+          message_id: 31,
+          chat: { id: 77, type: "private" },
+          from: { id: 77, is_bot: false, first_name: "Test" },
+          text: "after refusal",
+        },
+      },
+    ]));
+    await waitForCondition(
+      () => dispatched.some(content => getRuntimeHarnessMessageText(content) === "[telegram] after refusal"),
+      2_000,
+      t.signal,
+    );
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-23 typing continues while omp shows a TUI dialog", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const dispatched: RuntimeHarnessMessage[] = [];
+  const typingAt: number[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness({
+    sendUserMessage: content => {
+      dispatched.push(content);
+    },
+  });
+  let getUpdatesCalls = 0;
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    const body = parseJsonRequestBody(init) ?? {};
+    if (method === "deleteWebhook" || method === "setMyCommands")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "sendChatAction") {
+      if (body.action === "typing") typingAt.push(Date.now());
+      return createRuntimeTelegramApiResponse(true);
+    }
+    if (method === "getUpdates") {
+      getUpdatesCalls += 1;
+      if (getUpdatesCalls === 1)
+        return createRuntimeTelegramApiResponse([
+          {
+            _: "other",
+            update_id: 1,
+            message: {
+              message_id: 10,
+              chat: { id: 77, type: "private" },
+              from: { id: 77, is_bot: false, first_name: "Test" },
+              text: "first question",
+            },
+          },
+        ]);
+      return await new Promise<Response>((_resolve, reject) => {
+        if (init?.signal?.aborted) reject(new DOMException("stop", "AbortError"));
+        else init?.signal?.addEventListener("abort", () => reject(new DOMException("stop", "AbortError")), { once: true });
+      });
+    }
+    if (method === "sendMessage" || method === "sendRichMessage")
+      return createRuntimeTelegramApiResponse({ message_id: 100 });
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    const windowStart = Date.now();
+    await waitForRuntimeState(t, "first prompt dispatch", () => dispatched.length === 1);
+    await emit("agent_start", { type: "agent_start" }, ctx);
+    await waitForTimeout(7_000, undefined, { signal: t.signal });
+    const windowTyping = typingAt.filter(timestamp => timestamp >= windowStart).sort((a, b) => a - b);
+    assert.equal(windowTyping.length >= 2, true);
+    assert.equal(windowTyping.at(-1)! - windowTyping[0]! >= 3_000, true);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
+test("A-24 omp fallback chain that ends in success reports completion only", async t => {
+  const telegramConfig = await createRuntimeTelegramConfigFixture();
+  const sentTexts: string[] = [];
+  const { pi, commands, emit } = createRuntimeOmpPiHarness();
+  const restoreFetch = setTestFetch(async (input, init) => {
+    const method = getRuntimeTelegramApiMethod(input);
+    if (method === "deleteWebhook" || method === "setMyCommands" || method === "sendChatAction")
+      return createRuntimeTelegramApiResponse(true);
+    if (method === "getUpdates") throw new DOMException("stop", "AbortError");
+    if (method === "sendMessage" || method === "sendRichMessage") {
+      sentTexts.push(getRuntimeTelegramApiText(parseJsonRequestBody(init)));
+      return createRuntimeTelegramApiResponse({ message_id: 100 + sentTexts.length });
+    }
+    throw new Error(`Unexpected Telegram API method: ${method}`);
+  });
+  const ctx = createRuntimeExtensionContext();
+  try {
+    await telegramConfig.write({ botToken: "123:abc", allowedUserId: 77, lastUpdateId: 0 });
+    await writeRuntimeTelegramLocks({});
+    (await getRuntimeTelegramExtension())(pi);
+    await emit("session_start", { type: "session_start" }, ctx);
+    await commands.get("telegram-connect")?.handler("", ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "context-full" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "context-full",
+      result: undefined,
+      aborted: false,
+      willRetry: false,
+      errorMessage: "Auto-compaction failed: boom; trying the next preferred compaction method.",
+    }, ctx);
+    await emit("auto_compaction_start", { type: "auto_compaction_start", reason: "threshold", action: "handoff" }, ctx);
+    await emit("session_before_compact", { type: "session_before_compact" }, ctx);
+    await emit("session_compact", { type: "session_compact", compactionEntry: {}, fromExtension: false }, ctx);
+    await emit("auto_compaction_end", {
+      type: "auto_compaction_end",
+      action: "handoff",
+      result: {},
+      aborted: false,
+      willRetry: true,
+    }, ctx);
+    await waitForTimeout(300, undefined, { signal: t.signal });
+    assert.deepEqual(sentTexts, ["**🗜 Compaction started.**", "**✅ Compaction completed.**"]);
+    assert.equal(sentTexts.some(text => text.includes("failed") || text.includes("cancelled")), false);
+  } finally {
+    await emit("session_shutdown", { type: "session_shutdown" }, ctx).catch(() => {});
+    restoreFetch();
+    await telegramConfig.restore();
+  }
+}, 20_000);
+
 test("A-09 bare omp exit preserves and bare start restores the Thread", async () => {
   const telegramConfig = await createRuntimeTelegramConfigFixture();
   const { pi, commands, emit } = createRuntimeOmpPiHarness();

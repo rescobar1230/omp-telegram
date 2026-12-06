@@ -460,3 +460,795 @@ test("OH-26 import boundary: types only, from ./pi.ts only", () => {
   assert.equal(/\brequire\s*\(/.test(source), false);
   assert.equal(/process\.(?:execPath|argv|versions)/.test(source), false);
 });
+
+// A host whose `on` reads `this`, as omp's ExtensionAPI class does (omp: extensibility/extensions/loader.ts:245-249).
+class FakeOmpHost {
+  readonly registered: Array<[string, Handler]> = [];
+  readonly arktype = {};
+  readonly zod = {};
+  on(event: string, handler: Handler): void {
+    this.registered.push([event, handler]);
+  }
+}
+
+// Registers a name the Pi overloads do not list, keeping `a` as the receiver (same cast as OH-25).
+function onLoose(a: ExtensionAPI, event: string, handler: Handler): void {
+  const register = a.on as unknown as (event: string, handler: Handler) => void;
+  register.call(a, event, handler);
+}
+
+const M_A = { provider: "openai", id: "gpt-a" };
+const M_A2 = { provider: "openai", id: "gpt-a", name: "GPT A copy" };
+const M_B = { provider: "openai", id: "gpt-b" };
+const M_C = { provider: "anthropic", id: "gpt-a" };
+const CTX_A = { id: "ctx-a", model: M_A };
+const CTX_A2 = { id: "ctx-a2", model: M_A2 };
+const CTX_B = { id: "ctx-b", model: M_B };
+const CTX_C = { id: "ctx-c", model: M_C };
+const TURN = { type: "turn_start", turnIndex: 0, timestamp: 1 };
+
+function ms(model: unknown, previousModel: unknown) {
+  return { type: "model_select", model, previousModel, source: "set" };
+}
+
+function ACS(reason: string, action = "context-full") {
+  return { type: "auto_compaction_start", reason, action };
+}
+
+const BEFORE = { type: "session_before_compact" };
+const ACE = {
+  type: "auto_compaction_end",
+  result: undefined,
+  aborted: false,
+  willRetry: false,
+};
+const END_OK = {
+  ...ACE,
+  action: "context-full",
+  result: { summary: "s", firstKeptEntryId: "e-1", tokensBefore: 1000 },
+};
+const END_RETRY = {
+  ...ACE,
+  action: "shake",
+  willRetry: true,
+  skipped: false,
+};
+const END_FALLBACK = {
+  ...ACE,
+  action: "context-full",
+  errorMessage:
+    "Context overflow recovery failed: boom; trying the next preferred compaction method.",
+};
+const END_HANDOFF_FALLBACK = {
+  ...ACE,
+  action: "handoff",
+  errorMessage:
+    "Auto-handoff returned no document; trying the next preferred compaction method.",
+};
+const END_NOREDUCE_NEXT = {
+  ...ACE,
+  action: "context-full",
+  skipped: false,
+  errorMessage:
+    "context-full compaction would not reduce context; trying the next preferred compaction method.",
+};
+const END_NOREDUCE_FINAL = {
+  ...ACE,
+  action: "context-full",
+  skipped: true,
+  errorMessage: "context-full compaction would not reduce context.",
+};
+const END_SHAKE_FALLBACK = {
+  ...ACE,
+  action: "shake",
+  skipped: true,
+  errorMessage:
+    "Auto-shake found nothing eligible to drop; trying the next preferred compaction method.",
+};
+const END_ABORT = { ...ACE, action: "context-full", aborted: true };
+const END_ABORT_MSG = {
+  ...ACE,
+  action: "context-full",
+  aborted: true,
+  errorMessage: "This operation was aborted",
+};
+const END_SKIP = { ...ACE, action: "context-full", skipped: true };
+const END_FAIL = {
+  ...ACE,
+  action: "context-full",
+  errorMessage: "Auto-compaction failed: boom",
+};
+const END_FAIL_OVF = {
+  ...ACE,
+  action: "handoff",
+  errorMessage: "Context overflow recovery failed: boom",
+};
+const END_BARE = { ...ACE, action: "context-full" };
+
+function fieldOf(event: unknown, key: string): unknown {
+  return (event as Record<string, unknown>)[key];
+}
+
+function failed(reason: string, aborted: boolean, errorMessage?: string) {
+  return {
+    type: "session_compact_failed",
+    reason,
+    aborted,
+    willRetry: false,
+    fromExtension: false,
+    ...(errorMessage === undefined ? {} : { errorMessage }),
+  };
+}
+
+// Setup M: model sampling handlers and the session wrappers, in the order the test table fixes.
+function createModelSetup() {
+  const { host, registered, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "model_select", rec("m1"));
+  onLoose(a, "model_select", rec("m2"));
+  a.on("agent_start", rec("s1"));
+  a.on("session_start", rec("ss"));
+  a.on("session_shutdown", rec("sd"));
+  return { host, registered, emit, calls, rec, a };
+}
+
+// Setup C: compaction failure handlers and the adapter's chain tracking.
+function createCompactionSetup() {
+  const { host, registered, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "session_compact_failed", rec("f1"));
+  onLoose(a, "session_compact_failed", rec("f2"));
+  return { host, registered, emit, calls, rec, a };
+}
+
+test("OH-29 class-instance host keeps its receiver for the Slice 1 registrations (regression pin)", () => {
+  const host = new FakeOmpHost();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  const { rec } = createRecorder();
+  assert.doesNotThrow(() => {
+    a.on("agent_start", rec("s1"));
+    a.on("agent_settled", rec("t1"));
+    a.on("session_start", rec("ss"));
+    a.on("session_shutdown", rec("sd"));
+    onLoose(a, "turn_end", rec("te"));
+  });
+  assert.deepEqual(
+    host.registered.map(([name]) => name),
+    ["agent_start", "agent_end", "session_start", "session_shutdown", "turn_end"],
+  );
+});
+
+test("OH-31 class-instance host receives the Slice 2 adapter registrations", () => {
+  const host = new FakeOmpHost();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  const { rec } = createRecorder();
+  assert.doesNotThrow(() => {
+    onLoose(a, "model_select", rec("m1"));
+    onLoose(a, "session_compact_failed", rec("f1"));
+  });
+  assert.deepEqual(host.registered.map(([name]) => name).sort(), [
+    "agent_end",
+    "agent_start",
+    "auto_compaction_end",
+    "auto_compaction_start",
+    "session_before_compact",
+    "turn_start",
+  ]);
+});
+
+test("OH-32 `model_select` registers the run pair and `turn_start`, never `model_select`", async () => {
+  const { host, registered, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "model_select", rec("m1"));
+  await emit("model_select", ms(M_A, undefined), CTX_A);
+  assert.deepEqual(registered.map(([name]) => name).sort(), [
+    "agent_end",
+    "agent_start",
+    "turn_start",
+  ]);
+  assert.equal(calls.length, 0);
+});
+
+test("OH-33 run pair and `turn_start` registered once in any order", () => {
+  const first = createFakeHost(true);
+  const firstRecorder = createRecorder();
+  const a1 = adaptOmpExtensionApi(first.host as unknown as ExtensionAPI);
+  a1.on("agent_start", firstRecorder.rec("s1"));
+  a1.on("agent_end", firstRecorder.rec("e1"));
+  onLoose(a1, "model_select", firstRecorder.rec("m1"));
+  onLoose(a1, "model_select", firstRecorder.rec("m2"));
+  a1.on("agent_settled", firstRecorder.rec("t1"));
+  assert.deepEqual(first.registered.map(([name]) => name).sort(), [
+    "agent_end",
+    "agent_start",
+    "turn_start",
+  ]);
+
+  const second = createFakeHost(true);
+  const secondRecorder = createRecorder();
+  const a2 = adaptOmpExtensionApi(second.host as unknown as ExtensionAPI);
+  onLoose(a2, "model_select", secondRecorder.rec("m1"));
+  a2.on("agent_start", secondRecorder.rec("s1"));
+  a2.on("agent_settled", secondRecorder.rec("t1"));
+  onLoose(a2, "model_select", secondRecorder.rec("m2"));
+  assert.deepEqual(second.registered.map(([name]) => name).sort(), [
+    "agent_end",
+    "agent_start",
+    "turn_start",
+  ]);
+});
+
+test("OH-34 `session_compact_failed` registers three handlers once, never itself", async () => {
+  const { host, registered, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "session_compact_failed", rec("f1"));
+  onLoose(a, "session_compact_failed", rec("f2"));
+  const entry = registered.find(([name]) => name === "session_before_compact");
+  assert.ok(entry, "expected a host session_before_compact handler");
+  const r = await entry[1](BEFORE, CTX);
+  await emit("session_compact_failed", failed("threshold", false, "x"), CTX);
+  assert.deepEqual(registered.map(([name]) => name).sort(), [
+    "auto_compaction_end",
+    "auto_compaction_start",
+    "session_before_compact",
+  ]);
+  assert.equal(r, undefined);
+  assert.equal(calls.length, 0);
+});
+
+test("OH-35 Pi `turn_start`, `auto_compaction_*`, `session_before_compact`, `ui_prompt_*` pass through", () => {
+  const { host, registered } = createFakeHost(true);
+  const { rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  const names = [
+    "turn_start",
+    "auto_compaction_start",
+    "auto_compaction_end",
+    "session_before_compact",
+    "ui_prompt_start",
+    "ui_prompt_end",
+  ];
+  const handlers = names.map((name) => rec(name));
+  names.forEach((name, index) => onLoose(a, name, handlers[index]!));
+  onLoose(a, "model_select", rec("m1"));
+  onLoose(a, "session_compact_failed", rec("f1"));
+  assert.equal(registered.length, 12);
+  for (let index = 0; index < 6; index++) {
+    assert.equal(registered[index]![0], names[index]);
+    assert.equal(registered[index]![1], handlers[index]);
+  }
+  for (const handler of handlers)
+    assert.equal(
+      registered.filter(([, registeredHandler]) => registeredHandler === handler)
+        .length,
+      1,
+    );
+  for (const name of ["model_select", "session_compact_failed", "agent_settled"])
+    assert.equal(registered.some(([registeredName]) => registeredName === name), false);
+});
+
+test("OH-36 first `agent_start` with a model: `model_select` first, then `agent_start`", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("agent_start", START, CTX_A);
+  assert.deepEqual(calls, [
+    ["m1", ms(M_A, undefined), CTX_A],
+    ["m2", ms(M_A, undefined), CTX_A],
+    ["s1", START, CTX_A],
+  ]);
+  assert.equal((calls[0]![1] as { model?: unknown }).model, M_A);
+  assert.equal((calls[1]![1] as { model?: unknown }).model, M_A);
+  assert.equal(calls[0]![2], CTX_A);
+  assert.equal(calls[2]![1], START);
+});
+
+test("OH-37 ctx without a model emits nothing and keeps the baseline", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("agent_start", START, CTX);
+  await emit("turn_start", TURN, CTX);
+  assert.deepEqual(calls.map(([id]) => id), ["s1"]);
+  await emit("turn_start", TURN, CTX_A);
+  assert.deepEqual(calls.slice(1), [
+    ["m1", ms(M_A, undefined), CTX_A],
+    ["m2", ms(M_A, undefined), CTX_A],
+  ]);
+});
+
+test("OH-38 malformed model emits nothing and keeps the baseline", async () => {
+  const { calls, emit } = createModelSetup();
+  for (const ctx of [
+    null,
+    { model: null },
+    { model: "openai/gpt-a" },
+    { model: { provider: "openai" } },
+    { model: { provider: "openai", id: 7 } },
+    { model: { provider: 1, id: "gpt-a" } },
+  ])
+    await emit("turn_start", TURN, ctx);
+  assert.equal(calls.length, 0);
+  await emit("turn_start", TURN, CTX_A);
+  assert.deepEqual(calls, [
+    ["m1", ms(M_A, undefined), CTX_A],
+    ["m2", ms(M_A, undefined), CTX_A],
+  ]);
+});
+
+test("OH-39 same provider and id in another object is not a change", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("turn_start", TURN, CTX_A);
+  await emit("turn_start", TURN, CTX_A2);
+  await emit("agent_start", START, CTX_A2);
+  assert.deepEqual(calls.map(([id]) => id), ["m1", "m2", "s1"]);
+});
+
+test("OH-40 id change emits `model_select` with the previous model", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("turn_start", TURN, CTX_A);
+  await emit("turn_start", TURN, CTX_B);
+  assert.deepEqual(calls.slice(2), [
+    ["m1", ms(M_B, M_A), CTX_B],
+    ["m2", ms(M_B, M_A), CTX_B],
+  ]);
+  assert.equal((calls[2]![1] as { model?: unknown }).model, M_B);
+  assert.equal(
+    (calls[2]![1] as { previousModel?: unknown }).previousModel,
+    M_A,
+  );
+});
+
+test("OH-41 provider change emits `model_select` with the previous model", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("turn_start", TURN, CTX_A);
+  await emit("turn_start", TURN, CTX_C);
+  assert.deepEqual(calls.slice(2), [
+    ["m1", ms(M_C, M_A), CTX_C],
+    ["m2", ms(M_C, M_A), CTX_C],
+  ]);
+});
+
+test("OH-42 `previousModel` is the baseline object; an equal model does not replace it", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("turn_start", TURN, CTX_A);
+  await emit("turn_start", TURN, CTX_A2);
+  await emit("turn_start", TURN, CTX_B);
+  assert.deepEqual(calls.map(([id]) => id), ["m1", "m2", "m1", "m2"]);
+  assert.equal(
+    (calls[2]![1] as { previousModel?: unknown }).previousModel,
+    M_A,
+  );
+});
+
+test("OH-43 `session_start` sets the baseline and emits no `model_select`", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("session_start", { type: "session_start" }, CTX_A);
+  await emit("agent_start", START, CTX_A);
+  await emit("turn_start", TURN, CTX_B);
+  assert.deepEqual(calls.map(([id]) => id), ["ss", "s1", "m1", "m2"]);
+  assert.deepEqual(calls[2]![1], ms(M_B, M_A));
+  assert.equal(
+    (calls[2]![1] as { previousModel?: unknown }).previousModel,
+    M_A,
+  );
+});
+
+test("OH-44 `session_start` without a model clears the baseline", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("turn_start", TURN, CTX_A);
+  await emit("session_start", { type: "session_start" }, CTX);
+  await emit("turn_start", TURN, CTX_A);
+  assert.deepEqual(calls.map(([id]) => id), ["m1", "m2", "ss", "m1", "m2"]);
+  assert.deepEqual(calls[3]![1], ms(M_A, undefined));
+});
+
+test("OH-45 `session_shutdown` clears the baseline and emits no `model_select`", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("turn_start", TURN, CTX_A);
+  await emit("session_shutdown", { type: "session_shutdown" }, CTX_B);
+  await emit("turn_start", TURN, CTX_A);
+  assert.deepEqual(calls.map(([id]) => id), ["m1", "m2", "sd", "m1", "m2"]);
+  assert.deepEqual(calls[3]![1], ms(M_A, undefined));
+});
+
+test("OH-46 `agent_start` that folding suppresses still samples", async () => {
+  const { calls, emit } = createModelSetup();
+  await emit("agent_start", START, CTX_A);
+  await emit("agent_start", START, CTX_B);
+  assert.deepEqual(calls.map(([id]) => id), ["m1", "m2", "s1", "m1", "m2"]);
+  assert.deepEqual(calls[3]![1], ms(M_B, M_A));
+});
+
+test("OH-47 `model_select` alone samples at `agent_start` and `turn_start`", async () => {
+  const { host, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "model_select", rec("m1"));
+  await emit("agent_start", START, CTX_A);
+  await emit("agent_end", END, CTX_A);
+  await emit("turn_start", TURN, CTX_B);
+  assert.deepEqual(calls, [
+    ["m1", ms(M_A, undefined), CTX_A],
+    ["m1", ms(M_B, M_A), CTX_B],
+  ]);
+});
+
+test("OH-48 `model_select` handler errors isolated; first rethrown", async () => {
+  const { host, emit } = createFakeHost(true);
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  const log: string[] = [];
+  const ERR_M = new Error("m1 boom");
+  const ERR_S = new Error("s1 boom");
+  onLoose(a, "model_select", async () => {
+    log.push("m1");
+    throw ERR_M;
+  });
+  onLoose(a, "model_select", async () => {
+    log.push("m2");
+  });
+  a.on("agent_start", async () => {
+    log.push("s1");
+    throw ERR_S;
+  });
+  await assert.rejects(
+    emit("agent_start", START, CTX_A),
+    (error: unknown) => error === ERR_M,
+  );
+  assert.deepEqual(log, ["m1", "m2", "s1"]);
+  await assert.rejects(
+    emit("turn_start", TURN, CTX_B),
+    (error: unknown) => error === ERR_M,
+  );
+  assert.deepEqual(log, ["m1", "m2", "s1", "m1", "m2"]);
+  await emit("turn_start", TURN, CTX_B);
+  assert.deepEqual(log, ["m1", "m2", "s1", "m1", "m2"]);
+});
+
+test("OH-49 Pi `turn_start` handler gets the unchanged host event beside sampling", async () => {
+  const { host, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "turn_start", rec("ts"));
+  onLoose(a, "model_select", rec("m1"));
+  await emit("turn_start", TURN, CTX_A);
+  assert.deepEqual(calls, [
+    ["ts", TURN, CTX_A],
+    ["m1", ms(M_A, undefined), CTX_A],
+  ]);
+  assert.equal(calls[0]![1], TURN);
+});
+
+test("OH-50 rule 1: success synthesizes nothing and closes the chain", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_OK, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(calls, [
+    ["f1", failed("threshold", false, "Auto-compaction failed: boom"), CTX],
+    ["f2", failed("threshold", false, "Auto-compaction failed: boom"), CTX],
+  ]);
+});
+
+test("OH-51 rule 2: `willRetry` synthesizes nothing and closes the chain", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow", "shake"), CTX);
+  await emit("auto_compaction_end", END_RETRY, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(
+    calls.map(([, event]) => fieldOf(event, "reason")),
+    ["threshold", "threshold"],
+  );
+});
+
+test("OH-52 rule 3: fallback keeps the chain open; a later success synthesizes nothing", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow", "handoff"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_HANDOFF_FALLBACK, CTX);
+  await emit("auto_compaction_start", ACS("overflow", "context-full"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_OK, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(
+    calls.map(([, event]) => fieldOf(event, "reason")),
+    ["threshold", "threshold"],
+  );
+});
+
+test("OH-53 fallback chain ending in a final error synthesizes once", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow", "context-full"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_FALLBACK, CTX);
+  await emit("auto_compaction_start", ACS("overflow", "handoff"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_FAIL_OVF, CTX);
+  assert.deepEqual(calls, [
+    [
+      "f1",
+      failed("overflow", false, "Context overflow recovery failed: boom"),
+      CTX,
+    ],
+    [
+      "f2",
+      failed("overflow", false, "Context overflow recovery failed: boom"),
+      CTX,
+    ],
+  ]);
+});
+
+test("OH-54 rule 3 wins over `skipped`: a skipped fallback end keeps the chain open", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("threshold", "context-full"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_NOREDUCE_NEXT, CTX);
+  await emit("auto_compaction_start", ACS("threshold", "shake"), CTX);
+  await emit("auto_compaction_end", END_SHAKE_FALLBACK, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_start", ACS("threshold", "handoff"), CTX);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(calls.map(([id]) => id), ["f1", "f2"]);
+  assert.deepEqual(
+    calls[0]![1],
+    failed("threshold", false, "Auto-compaction failed: boom"),
+  );
+});
+
+test("OH-55 before-compact seen in the first method, skipped in the last: cancelled", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("threshold", "context-full"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_NOREDUCE_NEXT, CTX);
+  await emit("auto_compaction_start", ACS("threshold", "snapcompact"), CTX);
+  await emit(
+    "auto_compaction_end",
+    { ...END_SKIP, action: "snapcompact" },
+    CTX,
+  );
+  assert.deepEqual(calls, [
+    ["f1", failed("threshold", true), CTX],
+    ["f2", failed("threshold", true), CTX],
+  ]);
+  assert.equal(Object.hasOwn(calls[0]![1] as object, "errorMessage"), false);
+});
+
+test("OH-56 rule 4: aborted end synthesizes `aborted: true` without `errorMessage`", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("threshold"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_ABORT, CTX);
+  assert.deepEqual(calls, [
+    ["f1", failed("threshold", true), CTX],
+    ["f2", failed("threshold", true), CTX],
+  ]);
+  assert.equal(Object.hasOwn(calls[0]![1] as object, "errorMessage"), false);
+});
+
+test("OH-57 rule 4: aborted end with `errorMessage` carries it", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("auto_compaction_end", END_ABORT_MSG, CTX);
+  assert.deepEqual(calls, [
+    ["f1", failed("overflow", true, "This operation was aborted"), CTX],
+    ["f2", failed("overflow", true, "This operation was aborted"), CTX],
+  ]);
+});
+
+test("OH-58 rule 5: skipped after before-compact synthesizes cancelled", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("threshold"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  assert.deepEqual(calls, [
+    ["f1", failed("threshold", true), CTX],
+    ["f2", failed("threshold", true), CTX],
+  ]);
+});
+
+test("OH-59 rule 5: skipped without before-compact synthesizes nothing and closes the chain", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(
+    calls.map(([, event]) => fieldOf(event, "reason")),
+    ["threshold", "threshold"],
+  );
+});
+
+test("OH-60 rule 5 wins over `errorMessage`: final no-reduction end is cancelled", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("idle"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_NOREDUCE_FINAL, CTX);
+  assert.deepEqual(calls, [
+    [
+      "f1",
+      failed("threshold", true, "context-full compaction would not reduce context."),
+      CTX,
+    ],
+    [
+      "f2",
+      failed("threshold", true, "context-full compaction would not reduce context."),
+      CTX,
+    ],
+  ]);
+});
+
+test("OH-61 rule 6: final error synthesizes a failure", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("threshold"), CTX);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(calls, [
+    ["f1", failed("threshold", false, "Auto-compaction failed: boom"), CTX],
+    ["f2", failed("threshold", false, "Auto-compaction failed: boom"), CTX],
+  ]);
+});
+
+test("OH-62 rule 7: bare end synthesizes nothing and closes the chain", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_BARE, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(
+    calls.map(([, event]) => fieldOf(event, "reason")),
+    ["threshold", "threshold"],
+  );
+});
+
+test("OH-63 reason mapping for every omp reason and for no prior start", async () => {
+  const { calls, emit } = createCompactionSetup();
+  for (const reason of ["threshold", "overflow", "idle", "incomplete"]) {
+    await emit("auto_compaction_start", ACS(reason), CTX);
+    await emit("auto_compaction_end", END_FAIL, CTX);
+  }
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(
+    calls
+      .filter(([id]) => id === "f1")
+      .map(([, event]) => fieldOf(event, "reason")),
+    ["threshold", "overflow", "threshold", "overflow", "threshold"],
+  );
+});
+
+test("OH-64 `session_start` closes the chain", async () => {
+  const { a, calls, emit, rec } = createCompactionSetup();
+  a.on("session_start", rec("ss"));
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("session_start", { type: "session_start" }, CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_start", { type: "session_start" }, CTX);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(calls.map(([id]) => id), ["ss", "ss", "f1", "f2"]);
+  assert.deepEqual(
+    calls[2]![1],
+    failed("threshold", false, "Auto-compaction failed: boom"),
+  );
+});
+
+test("OH-65 `session_shutdown` closes the chain", async () => {
+  const { a, calls, emit, rec } = createCompactionSetup();
+  a.on("session_shutdown", rec("sd"));
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("session_shutdown", { type: "session_shutdown" }, CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_shutdown", { type: "session_shutdown" }, CTX);
+  await emit("auto_compaction_end", END_FAIL, CTX);
+  assert.deepEqual(calls.map(([id]) => id), ["sd", "sd", "f1", "f2"]);
+  assert.deepEqual(
+    calls[2]![1],
+    failed("threshold", false, "Auto-compaction failed: boom"),
+  );
+});
+
+test("OH-66 before-compact outside a chain is not remembered", async () => {
+  const { calls, emit } = createCompactionSetup();
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_start", ACS("threshold"), CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  assert.equal(calls.length, 0);
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_SKIP, CTX);
+  assert.deepEqual(calls, [
+    ["f1", failed("overflow", true), CTX],
+    ["f2", failed("overflow", true), CTX],
+  ]);
+});
+
+test("OH-67 `session_compact_failed` handler errors isolated; first rethrown", async () => {
+  const { host, emit } = createFakeHost(true);
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  const log: Array<[string, unknown, unknown]> = [];
+  const ERR_F1 = new Error("f1 boom");
+  const ERR_F3 = new Error("f3 boom");
+  onLoose(a, "session_compact_failed", async (event, ctx) => {
+    log.push(["f1", event, ctx]);
+    throw ERR_F1;
+  });
+  onLoose(a, "session_compact_failed", async (event, ctx) => {
+    log.push(["f2", event, ctx]);
+  });
+  onLoose(a, "session_compact_failed", async (event, ctx) => {
+    log.push(["f3", event, ctx]);
+    throw ERR_F3;
+  });
+  await emit("auto_compaction_start", ACS("overflow"), CTX);
+  await assert.rejects(
+    emit("auto_compaction_end", END_FAIL_OVF, CTX),
+    (error: unknown) => error === ERR_F1,
+  );
+  assert.deepEqual(log.map(([id]) => id), ["f1", "f2", "f3"]);
+  assert.equal(log[1]![2], CTX);
+  assert.deepEqual(
+    log[1]![1],
+    failed("overflow", false, "Context overflow recovery failed: boom"),
+  );
+});
+
+test("OH-68 `ui_prompt_start` / `ui_prompt_end` never synthesized", async () => {
+  const { host, emit, registered } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  const us = rec("us");
+  const ue = rec("ue");
+  onLoose(a, "ui_prompt_start", us);
+  onLoose(a, "ui_prompt_end", ue);
+  a.on("agent_start", rec("s1"));
+  a.on("agent_end", rec("e1"));
+  a.on("session_start", rec("ss"));
+  a.on("session_shutdown", rec("sd"));
+  onLoose(a, "model_select", rec("m1"));
+  onLoose(a, "session_compact_failed", rec("f1"));
+  await emit("session_start", { type: "session_start" }, CTX_A);
+  await emit("agent_start", START, CTX_A);
+  await emit("turn_start", TURN, CTX_B);
+  await emit("auto_compaction_start", ACS("threshold"), CTX_B);
+  await emit("session_before_compact", BEFORE, CTX_B);
+  await emit("auto_compaction_end", END_ABORT, CTX_B);
+  await emit("agent_end", END, CTX_B);
+  await emit("session_shutdown", { type: "session_shutdown" }, CTX_B);
+  assert.equal(calls.some(([id]) => id === "us" || id === "ue"), false);
+  assert.deepEqual(
+    registered.filter(
+      ([name]) => name === "ui_prompt_start" || name === "ui_prompt_end",
+    ),
+    [
+      ["ui_prompt_start", us],
+      ["ui_prompt_end", ue],
+    ],
+  );
+});
+
+test("OH-69 Pi `session_before_compact` and `auto_compaction_end` handlers get the unchanged events beside synthesis", async () => {
+  const { host, emit } = createFakeHost(true);
+  const { calls, rec } = createRecorder();
+  const a = adaptOmpExtensionApi(host as unknown as ExtensionAPI);
+  onLoose(a, "session_before_compact", rec("pb"));
+  onLoose(a, "auto_compaction_end", rec("pe"));
+  onLoose(a, "session_compact_failed", rec("f1"));
+  await emit("auto_compaction_start", ACS("threshold"), CTX);
+  await emit("session_before_compact", BEFORE, CTX);
+  await emit("auto_compaction_end", END_ABORT, CTX);
+  assert.deepEqual(calls, [
+    ["pb", BEFORE, CTX],
+    ["pe", END_ABORT, CTX],
+    ["f1", failed("threshold", true), CTX],
+  ]);
+  assert.equal(calls[0]![1], BEFORE);
+  assert.equal(calls[1]![1], END_ABORT);
+});
