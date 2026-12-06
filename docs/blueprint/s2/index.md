@@ -43,6 +43,7 @@ Spec #1 stories 9, 10, 11, 12, 17, 18, 19, 20, 21, 22, 40.
 ## Amendment log
 
 - **A4 (Slice plan, Slice 2 modules), approved 2026-12-05:** `lib/pi.ts` (the `compactExtensionContext` body only) is added to Slice 2's changed modules. Reason: story 22 (manual `/compact` reports success and failure) needs the bridge to settle the promise omp's `ctx.compact` returns (`omp: extensibility/extensions/types.ts:854-855`); a rejection is otherwise unhandled, and a refusal before `onError` leaves compaction marked running ([`survey/model-compaction.md`](survey/model-compaction.md) §B8). `lib/pi.ts` already owns that call (base: `lib/pi.ts:393-398`). In effect since the Blueprint s2 issue (#4) carries `blueprint:approved`.
+- **A5 (Work order 01 completion commands), approved 2026-12-06:** `npm run build:check` is dropped from Unit 01's completion commands (question #19, answer option 1). Reason: Unit 01 copies the stubs verbatim, and the changed `adaptOmpExtensionApi` docstring in `interfaces/lib/omp-host.ts` is emitted into `dist/lib/omp-host.d.ts`, so after Unit 01 `npm run build:check` fails with `dist/lib/omp-host.d.ts is stale`. `dist/**` belongs to Unit 04 ([`structure.md`](structure.md) owned-files row `dist/**`; [`sequence.md`](sequence.md) Unit 04 row), so Unit 01 cannot regenerate it. The integration branch therefore carries a stale `dist/` from Unit 01's merge until Unit 04's merge. Unit 04 keeps `npm run build` and `npm run build:check` in its completion commands. No test, owned-file, or sequence change.
 
 ## Approval
 
