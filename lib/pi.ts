@@ -390,6 +390,17 @@ export function hasExtensionContextPendingMessages(
   return ctx.hasPendingMessages();
 }
 
+// Detects a thenable, not only a native `Promise`: omp returns `Promise<void>`,
+// while any other host may return its own asynchronous wrapper.
+function isCompactThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    value !== null &&
+    (typeof value === "object" || typeof value === "function") &&
+    "then" in value &&
+    typeof value.then === "function"
+  );
+}
+
 /**
  * Starts a host compaction and settles the caller's callbacks exactly once.
  *
@@ -426,5 +437,32 @@ export function compactExtensionContext(
   ctx: ExtensionContext,
   callbacks: Parameters<ExtensionContext["compact"]>[0],
 ): ReturnType<ExtensionContext["compact"]> {
-  return ctx.compact(callbacks);
+  let settled = false;
+  const settle = (run: () => void): void => {
+    if (settled) return;
+    settled = true;
+    run();
+  };
+  // Pi types the host's `compact` as `void`; omp returns `Promise<void>`, whose
+  // settlement decides the caller's callbacks.
+  const result = ctx.compact({
+    ...callbacks,
+    onComplete: (completion) => {
+      settle(() => callbacks?.onComplete?.(completion));
+    },
+    onError: (error) => {
+      settle(() => callbacks?.onError?.(error));
+    },
+  }) as unknown;
+  if (isCompactThenable(result)) {
+    result.then(
+      () => {
+        settle(() => callbacks?.onError?.(new Error("Compaction did not run.")));
+      },
+      (error) => {
+        settle(() => callbacks?.onError?.(error));
+      },
+    );
+  }
+  return undefined;
 }
