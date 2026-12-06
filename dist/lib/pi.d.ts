@@ -85,4 +85,36 @@ export declare function getExtensionContextSessionId(ctx: ExtensionContext | und
 export declare function isExtensionContextIdle(ctx: ExtensionContext): boolean;
 export declare function isExtensionContextAbortRequested(ctx: ExtensionContext): boolean;
 export declare function hasExtensionContextPendingMessages(ctx: ExtensionContext): boolean;
+/**
+ * Starts a host compaction and settles the caller's callbacks exactly once.
+ *
+ * Inputs: `ctx`, the host extension context; `callbacks`, the caller's
+ * compaction options (`onComplete`, `onError`, and any other own fields).
+ *
+ * Calls `ctx.compact(options)` exactly once. `options` carries every own field
+ * of `callbacks` unchanged, except that `onComplete` and `onError` are replaced
+ * by guards. Each guard passes the host's argument through unchanged to the
+ * caller's callback of the same name.
+ *
+ * Settlement: at most one of the caller's `onComplete` / `onError` ever runs,
+ * and at most once. The first host callback or promise settlement wins; every
+ * later host callback call, and every later settlement, is ignored.
+ *
+ * Return value of `ctx.compact`:
+ * - a thenable (omp returns `Promise<void>`) that rejects with `error` before
+ *   any callback ran: the caller's `onError(error)` runs with that same object;
+ * - a thenable that rejects after a callback ran: the rejection is handled and
+ *   dropped, so no unhandled rejection reaches the process;
+ * - a thenable that fulfils before any callback ran: the caller's
+ *   `onError(new Error("Compaction did not run."))` runs;
+ * - a thenable that fulfils after a callback ran: nothing more happens;
+ * - any other value (Pi returns `undefined`): nothing more happens. The Pi
+ *   path behaves as upstream.
+ *
+ * Output: always `undefined`; it never returns the host's thenable.
+ *
+ * Observable errors: a synchronous throw from `ctx.compact` propagates to the
+ * caller unchanged, and no caller callback runs from this function for it.
+ * No other error escapes: host rejections reach only `onError` or are dropped.
+ */
 export declare function compactExtensionContext(ctx: ExtensionContext, callbacks: Parameters<ExtensionContext["compact"]>[0]): ReturnType<ExtensionContext["compact"]>;

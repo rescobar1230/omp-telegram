@@ -5,6 +5,7 @@
 ## Unreleased
 
 - `omp host`: The bridge now folds each omp agent run into one Pi run, so a Telegram reply is sent once per run, typing stops when the run settles, queued prompts and `/continue` wait for that settlement, and bare omp session start and exit reach the bridge with Pi's `startup` and `quit` reasons, so Thread preserve and restore keep working. Pi behavior is unchanged.
+- `omp host`: Under omp, the Telegram model menu and status follow the model the session is actually running when it switches outside the Telegram menu, including a switch in the middle of a run. Compaction failures and cancellations send the started notice and then the failed or cancelled notice, stop typing at once, and release the queue. A successful manual `/compact` reports completion; a refused or failed one reports the error once, with no stuck session. omp TUI dialogs still do not pause typing.
 
 ## 0.62.1: Follow-up Reply Delivery Hotfix
 
