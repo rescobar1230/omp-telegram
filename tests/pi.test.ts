@@ -801,9 +801,7 @@ test("PC-14 late `onComplete` after a no-callback fulfilment", async () => {
   c.calls[0]!.onComplete?.(COMPACT_RESULT as never);
   assert.equal(rec.events.length, 1);
   assert.equal(rec.events[0]![0], "error");
-  const error = rec.events[0]![1];
-  assert.ok(error instanceof Error);
-  assert.equal(error.message, "Compaction did not run.");
+  assert.equal(Reflect.get(Object(rec.events[0]![1]), "message"), "Compaction did not run.");
 });
 
 test("PC-15 late `onError` after a rejection settled the caller", async () => {

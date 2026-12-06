@@ -22180,6 +22180,7 @@ test("A-14 Telegram model pick stops and continues the active omp run", async t 
   const modelB = createRuntimeModel("anthropic", "claude-b", true);
   const dispatched: RuntimeHarnessMessage[] = [];
   const setModels: string[] = [];
+  const statusCalls: string[] = [];
   let idle = true;
   let abortCount = 0;
   let menuMessageId: number | undefined;
@@ -22232,6 +22233,9 @@ test("A-14 Telegram model pick stops and continues the active omp run", async t 
   const ctx = createRuntimeModelContext({
     model: modelA,
     availableModels: [modelA, modelB],
+    setStatus: (_slot, text) => {
+      statusCalls.push(text);
+    },
     isIdle: () => idle,
     abort: () => {
       abortCount += 1;
