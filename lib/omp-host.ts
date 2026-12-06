@@ -49,6 +49,22 @@ export function isTerminalOmpAgentEnd(event: OmpAgentEndEvent): boolean {
   return event.willContinue !== true && event.awaitingAsyncWork !== true;
 }
 
+interface HostModel {
+  provider: string;
+  id: string;
+}
+
+/** Reads the host ctx model when it is a non-null object with a string `provider` and `id`. */
+function readHostModel(ctx: unknown): HostModel | undefined {
+  const source = ctx as { model?: unknown } | null;
+  const model = source?.model;
+  if (typeof model !== "object" || model === null) return undefined;
+  const candidate = model as { provider?: unknown; id?: unknown };
+  if (typeof candidate.provider !== "string" || typeof candidate.id !== "string")
+    return undefined;
+  return model as HostModel;
+}
+
 /**
  * Under Pi (`isOmpExtensionApi(api)` is false) return `api` itself.
  *
@@ -143,25 +159,71 @@ export function isTerminalOmpAgentEnd(event: OmpAgentEndEvent): boolean {
 export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
   if (!isOmpExtensionApi(api)) return api;
 
+  const fallbackSuffix = "trying the next preferred compaction method.";
   const runHandlersByEvent = {
     agent_start: [] as EventHandler[],
     agent_end: [] as EventHandler[],
     agent_settled: [] as EventHandler[],
   };
+  const modelSelectHandlers: EventHandler[] = [];
+  const compactFailedHandlers: EventHandler[] = [];
   let runOpen = false;
-  let hostHandlersInstalled = false;
+  let modelBaseline: HostModel | undefined;
+  let compactionOpen = false;
+  let compactionReason: unknown;
+  let compactionBeforeSeen = false;
+  let runPairInstalled = false;
+  let turnStartInstalled = false;
+  let compactionHandlersInstalled = false;
+
+  // Pi's `on` overloads pin each event name, so the dynamic pass-through needs the loose signature.
+  const looseHostApi = api as unknown as {
+    on(event: string, handler: EventHandler): unknown;
+  };
+
+  const sampleModel = async (
+    ctx: unknown,
+  ): Promise<{ error: unknown } | undefined> => {
+    const model = readHostModel(ctx);
+    if (!model) return undefined;
+    if (
+      modelBaseline &&
+      modelBaseline.provider === model.provider &&
+      modelBaseline.id === model.id
+    )
+      return undefined;
+    const previousModel = modelBaseline;
+    modelBaseline = model;
+    return runHandlers(
+      modelSelectHandlers,
+      { type: "model_select", model, previousModel, source: "set" },
+      ctx,
+    );
+  };
 
   const hostAgentStart = async (
     event: unknown,
     ctx: unknown,
   ): Promise<void> => {
-    if (runOpen) return;
-    runOpen = true;
-    const failure = await runHandlers(
-      runHandlersByEvent.agent_start,
-      event,
-      ctx,
-    );
+    const modelFailure = await sampleModel(ctx);
+    let startFailure: { error: unknown } | undefined;
+    if (!runOpen) {
+      runOpen = true;
+      startFailure = await runHandlers(
+        runHandlersByEvent.agent_start,
+        event,
+        ctx,
+      );
+    }
+    const failure = modelFailure ?? startFailure;
+    if (failure) throw failure.error;
+  };
+
+  const hostTurnStart = async (
+    _event: unknown,
+    ctx: unknown,
+  ): Promise<void> => {
+    const failure = await sampleModel(ctx);
     if (failure) throw failure.error;
   };
 
@@ -182,9 +244,79 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     if (failure) throw failure.error;
   };
 
-  // Pi's `on` overloads pin each event name, so the dynamic pass-through needs the loose signature.
-  const looseHostApi = api as unknown as {
-    on(event: string, handler: EventHandler): unknown;
+  const hostAutoCompactionStart = (event: unknown): void => {
+    const source = event as { reason?: unknown } | null;
+    if (!compactionOpen) {
+      compactionOpen = true;
+      compactionBeforeSeen = false;
+    }
+    compactionReason = source?.reason;
+  };
+
+  const hostSessionBeforeCompact = (): undefined => {
+    if (compactionOpen) compactionBeforeSeen = true;
+    return undefined;
+  };
+
+  const hostAutoCompactionEnd = async (
+    event: unknown,
+    ctx: unknown,
+  ): Promise<void> => {
+    const source = event as {
+      result?: unknown;
+      willRetry?: unknown;
+      errorMessage?: unknown;
+      aborted?: unknown;
+      skipped?: unknown;
+    } | null;
+    const errorMessage = source?.errorMessage;
+    const errorText =
+      typeof errorMessage === "string" ? errorMessage : undefined;
+    const chainReason = compactionReason;
+    let aborted: boolean | undefined;
+    let keepOpen = false;
+
+    if (source?.result !== undefined) {
+      // Rule 1: the compaction succeeded.
+    } else if (source?.willRetry === true) {
+      // Rule 2: omp retries this method; a later end reports the outcome.
+    } else if (errorText?.endsWith(fallbackSuffix)) {
+      // Rule 3: omp falls back to its next method; the chain stays open.
+      keepOpen = true;
+    } else if (source?.aborted === true) {
+      aborted = true;
+    } else if (source?.skipped === true) {
+      // Rule 5: a skip after the hook is a cancellation; a plain skip is benign.
+      if (compactionBeforeSeen) aborted = true;
+    } else if (errorText !== undefined) {
+      aborted = false;
+    }
+
+    if (!keepOpen) {
+      compactionOpen = false;
+      compactionReason = undefined;
+      compactionBeforeSeen = false;
+    }
+    if (aborted === undefined) return;
+
+    const reason =
+      chainReason === "overflow" || chainReason === "incomplete"
+        ? "overflow"
+        : "threshold";
+    const failureEvent: Record<string, unknown> = {
+      type: "session_compact_failed",
+      reason,
+      aborted,
+      willRetry: false,
+      fromExtension: false,
+    };
+    if (errorText !== undefined) failureEvent.errorMessage = errorText;
+    const failure = await runHandlers(
+      compactFailedHandlers,
+      failureEvent,
+      ctx,
+    );
+    if (failure) throw failure.error;
   };
 
   const wrapSessionHandler = (
@@ -194,6 +326,10 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     const defaultReason = type === "session_start" ? "startup" : "quit";
     return async (event, ctx): Promise<void> => {
       runOpen = false;
+      modelBaseline = type === "session_start" ? readHostModel(ctx) : undefined;
+      compactionOpen = false;
+      compactionReason = undefined;
+      compactionBeforeSeen = false;
       const source = event as { reason?: unknown } | null;
       const translated =
         typeof source?.reason === "string"
@@ -207,33 +343,53 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     };
   };
 
+  // One host registration per adaptation, each a method call on `api` to keep its receiver.
+  const installRunPair = (): void => {
+    if (runPairInstalled) return;
+    runPairInstalled = true;
+    looseHostApi.on("agent_start", hostAgentStart);
+    looseHostApi.on("agent_end", hostAgentEnd);
+  };
+
   // omp's `on` returns void; the Pi SDK types it as returning a disposer.
-  const on = ((
-    event: string,
-    handler: EventHandler,
-  ): void => {
+  const on = ((event: string, handler: EventHandler): void => {
     if (
       event === "agent_start" ||
       event === "agent_end" ||
       event === "agent_settled"
     ) {
-      if (!hostHandlersInstalled) {
-        hostHandlersInstalled = true;
-        api.on("agent_start", hostAgentStart);
-        api.on("agent_end", hostAgentEnd);
-      }
+      installRunPair();
       runHandlersByEvent[event].push(handler);
       return;
     }
+    if (event === "model_select") {
+      installRunPair();
+      if (!turnStartInstalled) {
+        turnStartInstalled = true;
+        looseHostApi.on("turn_start", hostTurnStart);
+      }
+      modelSelectHandlers.push(handler);
+      return;
+    }
+    if (event === "session_compact_failed") {
+      if (!compactionHandlersInstalled) {
+        compactionHandlersInstalled = true;
+        looseHostApi.on("auto_compaction_start", hostAutoCompactionStart);
+        looseHostApi.on("auto_compaction_end", hostAutoCompactionEnd);
+        looseHostApi.on("session_before_compact", hostSessionBeforeCompact);
+      }
+      compactFailedHandlers.push(handler);
+      return;
+    }
     if (event === "session_start") {
-      api.on(
+      looseHostApi.on(
         "session_start",
         wrapSessionHandler("session_start", handler),
       );
       return;
     }
     if (event === "session_shutdown") {
-      api.on(
+      looseHostApi.on(
         "session_shutdown",
         wrapSessionHandler("session_shutdown", handler),
       );
