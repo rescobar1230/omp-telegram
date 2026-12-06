@@ -54,15 +54,19 @@ interface HostModel {
   id: string;
 }
 
-/** Reads the host ctx model when it is a non-null object with a string `provider` and `id`. */
-function readHostModel(ctx: unknown): HostModel | undefined {
-  const source = ctx as { model?: unknown } | null;
+/** True when the host ctx carries a model with a string `provider` and `id`. */
+function hasHostModel(ctx: unknown): ctx is { model: HostModel } {
+  // Reading host ctx payloads, which the host delivers as `unknown`.
+  const source = ctx as {
+    model?: { provider?: unknown; id?: unknown } | null;
+  } | null;
   const model = source?.model;
-  if (typeof model !== "object" || model === null) return undefined;
-  const candidate = model as { provider?: unknown; id?: unknown };
-  if (typeof candidate.provider !== "string" || typeof candidate.id !== "string")
-    return undefined;
-  return model as HostModel;
+  return (
+    typeof model === "object" &&
+    model !== null &&
+    typeof model.provider === "string" &&
+    typeof model.id === "string"
+  );
 }
 
 /**
@@ -169,9 +173,7 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
   const compactFailedHandlers: EventHandler[] = [];
   let runOpen = false;
   let modelBaseline: HostModel | undefined;
-  let compactionOpen = false;
-  let compactionReason: unknown;
-  let compactionBeforeSeen = false;
+  let compaction: { reason: unknown; beforeSeen: boolean } | undefined;
   let runPairInstalled = false;
   let turnStartInstalled = false;
   let compactionHandlersInstalled = false;
@@ -184,8 +186,8 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
   const sampleModel = async (
     ctx: unknown,
   ): Promise<{ error: unknown } | undefined> => {
-    const model = readHostModel(ctx);
-    if (!model) return undefined;
+    if (!hasHostModel(ctx)) return undefined;
+    const model = ctx.model;
     if (
       modelBaseline &&
       modelBaseline.provider === model.provider &&
@@ -245,16 +247,14 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
   };
 
   const hostAutoCompactionStart = (event: unknown): void => {
+    // Reading the host event payload, which the host delivers as `unknown`.
     const source = event as { reason?: unknown } | null;
-    if (!compactionOpen) {
-      compactionOpen = true;
-      compactionBeforeSeen = false;
-    }
-    compactionReason = source?.reason;
+    if (!compaction) compaction = { reason: undefined, beforeSeen: false };
+    compaction.reason = source?.reason;
   };
 
   const hostSessionBeforeCompact = (): undefined => {
-    if (compactionOpen) compactionBeforeSeen = true;
+    if (compaction) compaction.beforeSeen = true;
     return undefined;
   };
 
@@ -262,6 +262,7 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     event: unknown,
     ctx: unknown,
   ): Promise<void> => {
+    // Reading the host event payload, which the host delivers as `unknown`.
     const source = event as {
       result?: unknown;
       willRetry?: unknown;
@@ -272,7 +273,8 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     const errorMessage = source?.errorMessage;
     const errorText =
       typeof errorMessage === "string" ? errorMessage : undefined;
-    const chainReason = compactionReason;
+    const chainReason = compaction?.reason;
+    const beforeSeen = compaction?.beforeSeen === true;
     let aborted: boolean | undefined;
     let keepOpen = false;
 
@@ -287,16 +289,12 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
       aborted = true;
     } else if (source?.skipped === true) {
       // Rule 5: a skip after the hook is a cancellation; a plain skip is benign.
-      if (compactionBeforeSeen) aborted = true;
+      if (beforeSeen) aborted = true;
     } else if (errorText !== undefined) {
       aborted = false;
     }
 
-    if (!keepOpen) {
-      compactionOpen = false;
-      compactionReason = undefined;
-      compactionBeforeSeen = false;
-    }
+    if (!keepOpen) compaction = undefined;
     if (aborted === undefined) return;
 
     const reason =
@@ -326,10 +324,9 @@ export function adaptOmpExtensionApi(api: ExtensionAPI): ExtensionAPI {
     const defaultReason = type === "session_start" ? "startup" : "quit";
     return async (event, ctx): Promise<void> => {
       runOpen = false;
-      modelBaseline = type === "session_start" ? readHostModel(ctx) : undefined;
-      compactionOpen = false;
-      compactionReason = undefined;
-      compactionBeforeSeen = false;
+      modelBaseline =
+        type === "session_start" && hasHostModel(ctx) ? ctx.model : undefined;
+      compaction = undefined;
       const source = event as { reason?: unknown } | null;
       const translated =
         typeof source?.reason === "string"
